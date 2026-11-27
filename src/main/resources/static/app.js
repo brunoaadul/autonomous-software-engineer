@@ -85,6 +85,7 @@ function renderProjects(projects){
     $("codebaseSection").hidden=true;
     $("taskItems").replaceChildren();
     $("taskListStatus").textContent="Create a project before submitting a request.";
+    $("projectProgress").hidden=true;
     state.selectedProjectId=null;
     return;
   }
@@ -265,7 +266,7 @@ function renderTasks(tasks){
 }
 async function loadProjectTasks(){
   const projectId=state.selectedProjectId;
-  if(!projectId)return;
+  if(!projectId){$("projectProgress").hidden=true;return}
   $("taskListStatus").textContent="Loading requests…";
   try{
     const tasks=await api(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks`);
@@ -273,6 +274,31 @@ async function loadProjectTasks(){
   }catch(error){
     if(projectId===state.selectedProjectId){
       $("taskListStatus").textContent=error.message||"Requests could not be loaded.";
+    }
+  }
+  await loadProjectProgress(projectId);
+}
+async function loadProjectProgress(projectId){
+  if(projectId!==state.selectedProjectId)return;
+  const section=$("projectProgress");
+  section.hidden=false;
+  $("projectProgressSummary").textContent="Loading project progress…";
+  try{
+    const progress=await api(`/api/v1/projects/${encodeURIComponent(projectId)}/progress`);
+    if(projectId!==state.selectedProjectId)return;
+    if(!progress||!Number.isInteger(progress.completionPercent)
+        ||progress.completionPercent<0||progress.completionPercent>100){
+      throw{message:"The service returned invalid project progress data."};
+    }
+    $("projectProgressPercent").textContent=`${progress.completionPercent}%`;
+    $("projectProgressBar").value=progress.completionPercent;
+    $("projectProgressSummary").textContent=`${progress.completedTasks} of ${progress.totalTasks} requests completed.`;
+    $("projectProgressBreakdown").textContent=
+      `Submitted ${progress.submittedTasks} · Approved ${progress.approvedTasks} · In progress ${progress.inProgressTasks} · Blocked ${progress.blockedTasks} · Rejected ${progress.rejectedTasks}`;
+  }catch(error){
+    if(projectId===state.selectedProjectId){
+      $("projectProgressSummary").textContent=error.message||"Project progress could not be loaded.";
+      $("projectProgressBreakdown").textContent="";
     }
   }
 }

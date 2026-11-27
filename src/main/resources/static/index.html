@@ -190,6 +190,15 @@
                 <label for="taskProject">Project</label>
                 <select id="taskProject" name="projectId" required></select>
               </div>
+              <section class="project-progress" id="projectProgress" hidden aria-labelledby="projectProgressTitle">
+                <div class="project-progress-heading">
+                  <h4 id="projectProgressTitle">Project progress</h4>
+                  <strong id="projectProgressPercent">0%</strong>
+                </div>
+                <progress id="projectProgressBar" max="100" value="0" aria-label="Completed tasks"></progress>
+                <p id="projectProgressSummary" aria-live="polite">Loading project progress…</p>
+                <p id="projectProgressBreakdown"></p>
+              </section>
               <form id="taskForm">
                 <div class="field">
                   <label for="taskDescription">What would you like done?</label>
