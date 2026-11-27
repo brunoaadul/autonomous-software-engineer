@@ -17,6 +17,7 @@ import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -101,7 +102,11 @@ class ProjectControllerTest {
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.description").value("Add a CSV export endpoint and cover it with tests."))
-                .andExpect(jsonPath("$.status").value("SUBMITTED"));
+                .andExpect(jsonPath("$.status").value("SUBMITTED"))
+                .andExpect(jsonPath("$.interpretation").isNotEmpty())
+                .andExpect(jsonPath("$.clarifications").isArray())
+                .andExpect(jsonPath("$.implementationPlan").isArray())
+                .andExpect(jsonPath("$.implementationPlan.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(5)));
 
         mockMvc.perform(get("/api/v1/projects/{projectId}/tasks", projectId)
                         .header("Authorization", "Bearer " + owner.token()))
@@ -119,6 +124,92 @@ class ProjectControllerTest {
                                 {"description":" "}
                                 """))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rejectsUntrustedCodebaseUrlsAndScopesInspectionToOwner() throws Exception {
+        RegisteredAccount owner = register("codebase-owner");
+        RegisteredAccount other = register("codebase-other");
+        enablePaymentMethod(owner.accountId());
+        enablePaymentMethod(other.accountId());
+        UUID projectId = createProject(owner);
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/codebase", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"repositoryUrl\":\"http://example.com/project.git\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/codebase", projectId)
+                        .header("Authorization", "Bearer " + other.token()))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/codebase", projectId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.projectId").value(projectId.toString()))
+                .andExpect(jsonPath("$.repositoryUrl").doesNotExist());
+    }
+
+    @Test
+    void approvesAndRejectsSubmittedTaskPlansWithOwnerIsolation() throws Exception {
+        RegisteredAccount owner = register("review-owner");
+        RegisteredAccount other = register("review-other");
+        enablePaymentMethod(owner.accountId());
+        enablePaymentMethod(other.accountId());
+        UUID projectId = createProject(owner);
+
+        MvcResult result = mockMvc.perform(post("/api/v1/projects/{projectId}/tasks", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\":\"Add a CSV export endpoint and tests.\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID taskId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("id").asText());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, taskId)
+                        .header("Authorization", "Bearer " + other.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.reviewedAt").isNotEmpty());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isConflict());
+
+        MvcResult rejectedResult = mockMvc.perform(post("/api/v1/projects/{projectId}/tasks", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\":\"Update the data model.\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID rejectedTaskId = UUID.fromString(objectMapper.readTree(rejectedResult.getResponse().getContentAsString())
+                .get("id").asText());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, rejectedTaskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"REJECT\",\"reason\":\"\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, rejectedTaskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"REJECT\",\"reason\":\"Acceptance criteria are still unclear.\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.reviewReason").value("Acceptance criteria are still unclear."));
     }
 
     private UUID createProject(RegisteredAccount account) throws Exception {
