@@ -178,6 +178,32 @@ class ProjectControllerTest {
                         .header("Authorization", "Bearer " + owner.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/clarifications", projectId, taskId)
+                        .header("Authorization", "Bearer " + other.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"answers\":[\"Not the owner.\",\"Still not the owner.\"]}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/clarifications", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"answers\":[\"Only one answer.\"]}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/clarifications", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"answers\":[\"Project administrators need this export.\",\"Return a downloadable CSV with a header and data rows.\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.clarificationAnswers.length()").value(2))
+                .andExpect(jsonPath("$.interpretation").value(org.hamcrest.Matchers.containsString("downloadable CSV")));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"))
                 .andExpect(jsonPath("$.reviewedAt").isNotEmpty());
@@ -210,6 +236,92 @@ class ProjectControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REJECTED"))
                 .andExpect(jsonPath("$.reviewReason").value("Acceptance criteria are still unclear."));
+    }
+
+    @Test
+    void tracksTaskProgressWithValidTransitionsAndOwnerScopedHistory() throws Exception {
+        RegisteredAccount owner = register("progress-owner");
+        RegisteredAccount other = register("progress-other");
+        enablePaymentMethod(owner.accountId());
+        enablePaymentMethod(other.accountId());
+        UUID projectId = createProject(owner);
+
+        MvcResult submitted = mockMvc.perform(post("/api/v1/projects/{projectId}/tasks", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"description":"Implement the audit endpoint with acceptance criteria and tests, then verify the response remains stable."}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.clarifications.length()").value(0))
+                .andReturn();
+        UUID taskId = UUID.fromString(objectMapper.readTree(submitted.getResponse().getContentAsString())
+                .get("id").asText());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"START\"}"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + other.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"START\"}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"START\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"BLOCK\",\"reason\":\"Waiting for API credentials.\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("BLOCKED"));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"COMPLETE\"}"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"RESUME\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"COMPLETE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/tasks/{taskId}/history", projectId, taskId)
+                        .header("Authorization", "Bearer " + other.token()))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/tasks/{taskId}/history", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(6))
+                .andExpect(jsonPath("$[0].toStatus").value("SUBMITTED"))
+                .andExpect(jsonPath("$[3].reason").value("Waiting for API credentials."))
+                .andExpect(jsonPath("$[5].toStatus").value("COMPLETED"));
     }
 
     private UUID createProject(RegisteredAccount account) throws Exception {
