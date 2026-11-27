@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101613">
+  <title>Autonomous Engineer</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="rail" aria-label="Product navigation">
+      <a class="wordmark" href="/" aria-label="Autonomous Engineer home">
+        <span class="wordmark-mark" aria-hidden="true">A<span>E</span></span>
+        <span class="wordmark-name">ASE</span>
+      </a>
+      <nav class="rail-nav" aria-label="Primary">
+        <a class="rail-link active" href="#workbench" aria-current="page">
+          <span class="rail-icon" aria-hidden="true"></span>
+          <span>Workbench</span>
+        </a>
+        <a class="rail-link" href="#account">
+          <span class="rail-icon account-icon" aria-hidden="true"></span>
+          <span>Account</span>
+        </a>
+      </nav>
+      <div class="connection" id="connectionStatus">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>Checking API</span>
+      </div>
+    </aside>
+
+    <main class="workspace" id="workbench">
+      <header class="topbar">
+        <div class="workspace-label">
+          <span class="eyebrow">Workspace / 001</span>
+          <span class="workspace-name">New project space</span>
+        </div>
+        <div class="topbar-actions" id="topbarActions">
+          <button class="text-button" id="signOutButton" type="button" hidden>Sign out</button>
+        </div>
+      </header>
+
+      <div class="workspace-body">
+        <section class="intro" aria-labelledby="pageTitle">
+          <div>
+            <p class="eyebrow" id="greetingEyebrow">AUTONOMOUS ENGINEER</p>
+            <h1 id="pageTitle">Start with a clear workspace.</h1>
+          </div>
+          <div class="terminal-mark" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+        </section>
+
+        <div class="notice" id="billingNotice" hidden role="status" aria-live="polite">
+          <div>
+            <span class="notice-kicker">PAYMENT METHOD</span>
+            <strong id="billingNoticeTitle">Card setup required</strong>
+          </div>
+          <button class="button secondary" id="billingNoticeButton" type="button">Set up card</button>
+        </div>
+
+        <div id="loadingState" class="loading-panel" aria-live="polite">
+          <span class="loading-line" aria-hidden="true"></span>
+          <span>Opening workspace</span>
+        </div>
+
+        <section class="auth-layout" id="authSection" hidden aria-labelledby="authTitle">
+          <div class="auth-panel">
+            <p class="eyebrow">Private workspace</p>
+            <h2 id="authTitle">Sign in</h2>
+            <p class="auth-copy" id="authCopy">Continue to your new project space. Signing in does not enable an engineering workflow or start billing.</p>
+
+            <div class="auth-tabs" role="tablist" aria-label="Account access">
+              <button id="loginTab" class="auth-tab active" type="button" role="tab" aria-selected="true" aria-controls="authForm">Sign in</button>
+              <button id="registerTab" class="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="authForm">Create account</button>
+            </div>
+
+            <form id="authForm" novalidate>
+              <div class="field">
+                <label for="email">Email address</label>
+                <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required>
+              </div>
+              <div class="field">
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" minlength="12" required>
+                <span class="field-help" id="passwordHelp">Use 12 or more characters.</span>
+              </div>
+              <p class="form-error" id="authError" role="alert" aria-live="assertive" hidden></p>
+              <button class="button primary auth-submit" id="authSubmit" type="submit">
+                <span>Sign in</span>
+                <span aria-hidden="true">→</span>
+              </button>
+            </form>
+          </div>
+
+          <aside class="access-panel" aria-labelledby="accessTitle">
+            <div class="access-index">01</div>
+            <h3 id="accessTitle">Access in two steps</h3>
+            <ol class="access-steps">
+              <li>
+                <span>1</span>
+                <div><strong>Create or sign in</strong><small>Session stays in this browser tab</small></div>
+              </li>
+              <li>
+                <span>2</span>
+                <div><strong>Save a card</strong><small>Stripe-hosted setup; no charge or hold</small></div>
+              </li>
+            </ol>
+            <p class="access-note">No subscription or recurring billing is enabled in this version.</p>
+          </aside>
+        </section>
+
+        <section class="setup-layout" id="setupSection" hidden aria-labelledby="setupTitle">
+          <article class="setup-card">
+            <div class="setup-status">
+              <span class="status-dot lime" aria-hidden="true"></span>
+              <span>ACCOUNT READY</span>
+            </div>
+            <p class="eyebrow">Payment method</p>
+            <h2 id="setupTitle">Set up a card to continue.</h2>
+            <p>Your card is saved securely through Stripe-hosted Checkout. This setup makes no charge or hold and starts no subscription.</p>
+            <div class="setup-facts" aria-label="Payment setup facts">
+              <div><span>No charge</span><small>Card setup only</small></div>
+              <div><span>No hold</span><small>Nothing reserved</small></div>
+              <div><span>No recurring billing</span><small>Not enabled</small></div>
+            </div>
+            <p class="form-error" id="billingError" role="alert" aria-live="assertive" hidden></p>
+            <button class="button primary setup-button" id="setupButton" type="button">
+              <span>Set up card with Stripe</span>
+              <span aria-hidden="true">↗</span>
+            </button>
+            <p class="fine-print">You will leave this page and return after Stripe setup. Card details are entered only with Stripe.</p>
+          </article>
+
+          <aside class="account-card" id="account" aria-labelledby="accountTitle">
+            <p class="eyebrow">Account</p>
+            <h3 id="accountTitle">Current session</h3>
+            <dl>
+              <div><dt>Email</dt><dd id="accountEmail">—</dd></div>
+              <div><dt>Method</dt><dd id="accountMethod"><span class="method-state">Not saved</span></dd></div>
+            </dl>
+          </aside>
+        </section>
+
+        <section class="workbench-layout" id="workbenchSection" hidden aria-labelledby="workbenchTitle">
+          <article class="workbench-card">
+            <div class="workbench-heading">
+              <div>
+                <p class="eyebrow">Project desk</p>
+                <h2 id="workbenchTitle">Your projects.</h2>
+              </div>
+              <span class="availability">PROJECTS ENABLED</span>
+            </div>
+            <p class="empty-copy">Create a project space to capture its context and intended outcome.</p>
+            <form class="project-form" id="projectForm">
+              <div class="field">
+                <label for="projectName">Project name</label>
+                <input id="projectName" name="name" type="text" maxlength="120" required>
+              </div>
+              <div class="field">
+                <label for="projectDescription">Description</label>
+                <textarea id="projectDescription" name="description" rows="3" maxlength="5000" required></textarea>
+              </div>
+              <div class="field">
+                <label for="projectObjective">Objective and expected outcome</label>
+                <textarea id="projectObjective" name="objective" rows="2" maxlength="2000" required></textarea>
+              </div>
+              <p class="form-error" id="projectError" role="alert" aria-live="assertive" hidden></p>
+              <button class="button primary project-submit" id="projectSubmit" type="submit">
+                <span>Create project</span>
+                <span aria-hidden="true">→</span>
+              </button>
+            </form>
+            <section class="project-list" aria-labelledby="projectListTitle">
+              <div class="project-list-heading">
+                <h3 id="projectListTitle">Saved projects</h3>
+                <button class="text-button" id="refreshProjects" type="button">Refresh</button>
+              </div>
+              <p class="project-list-status" id="projectListStatus" aria-live="polite">Loading projects…</p>
+              <div class="project-items" id="projectItems"></div>
+            </section>
+            <section class="task-intake" id="taskIntake" hidden aria-labelledby="taskIntakeTitle">
+              <div class="project-list-heading">
+                <h3 id="taskIntakeTitle">Engineering requests</h3>
+                <span class="availability">SUBMISSION ONLY</span>
+              </div>
+              <p class="empty-copy">Describe what you need in plain language. Requests are saved for later; they are not planned or executed yet.</p>
+              <div class="field">
+                <label for="taskProject">Project</label>
+                <select id="taskProject" name="projectId" required></select>
+              </div>
+              <form id="taskForm">
+                <div class="field">
+                  <label for="taskDescription">What would you like done?</label>
+                  <textarea id="taskDescription" name="description" rows="4" maxlength="10000" required></textarea>
+                </div>
+                <p class="form-error" id="taskError" role="alert" aria-live="assertive" hidden></p>
+                <button class="button primary project-submit" id="taskSubmit" type="submit">
+                  <span>Save request</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </form>
+              <p class="project-list-status" id="taskListStatus" aria-live="polite">Select a project to view requests.</p>
+              <div class="project-items" id="taskItems"></div>
+            </section>
+            <div class="disabled-editor" aria-disabled="true">
+              <div class="editor-header"><span>engineering workflow</span><span>NOT AVAILABLE YET</span></div>
+              <div class="editor-body">
+                <span class="editor-line">Request planning, code changes, and execution will be added in a later feature.</span>
+              </div>
+            </div>
+            <button class="button disabled-button" type="button" disabled>Planning and execution unavailable</button>
+          </article>
+
+          <aside class="readiness-card" aria-labelledby="readinessTitle">
+            <p class="eyebrow">Readiness</p>
+            <h3 id="readinessTitle">Service state</h3>
+            <div class="readiness-row">
+              <span><span class="status-dot" id="healthDot" aria-hidden="true"></span>API health</span>
+              <strong id="healthValue">Checking</strong>
+            </div>
+            <div class="readiness-row">
+              <span>Payment method</span>
+              <strong id="readinessPayment">Saved</strong>
+            </div>
+            <div class="readiness-row">
+              <span>Project management</span>
+              <strong>Ready</strong>
+            </div>
+            <div class="readiness-row">
+              <span>Task execution</span>
+              <strong class="muted-value">Unavailable</strong>
+            </div>
+          </aside>
+        </section>
+
+        <footer class="health-strip" aria-label="Service status">
+          <div class="telemetry">
+            <span><i>SYS</i> <strong id="healthTelemetry">checking</strong></span>
+            <span><i>AUTH</i> <strong id="authTelemetry">signed out</strong></span>
+            <span><i>PAY</i> <strong id="paymentTelemetry">not checked</strong></span>
+          </div>
+          <p>Only account credentials and session tokens are used. Card details stay with Stripe.</p>
+        </footer>
+      </div>
+    </main>
+  </div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

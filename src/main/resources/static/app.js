@@ -1,0 +1,278 @@
+"use strict";
+const TOKEN_KEY="ase.accessToken";
+const state={token:sessionStorage.getItem(TOKEN_KEY),account:null,selectedProjectId:null};
+const $=(id)=>document.getElementById(id);
+function setHidden(element,hidden){element.hidden=hidden}
+function parseApiError(payload,status){
+  if(payload&&typeof payload.message==="string"&&payload.message.trim())return payload.message;
+  if(payload&&typeof payload.error==="string"&&payload.error.trim())return payload.error;
+  if(status===401)return "Your session is no longer valid. Please sign in again.";
+  if(status===402)return "A saved payment method is required.";
+  if(status===429)return "Too many requests. Please try again shortly.";
+  if(status>=500)return "The service is temporarily unavailable. Please try again.";
+  return "The request could not be completed.";
+}
+async function api(path,options={}){
+  const headers=new Headers(options.headers||{});
+  if(options.body)headers.set("Content-Type","application/json");
+  if(state.token)headers.set("Authorization",`Bearer ${state.token}`);
+  let response;
+  try{response=await fetch(path,{...options,headers})}
+  catch(_error){throw{message:"Cannot reach the service. Check your connection and try again.",status:0}}
+  let payload=null,text=await response.text();
+  if(text){try{payload=JSON.parse(text)}catch(_error){payload=null}}
+  if(!response.ok)throw{message:parseApiError(payload,response.status),status:response.status,payload};
+  return payload;
+}
+async function checkHealth(){
+  try{
+    const payload=await api("/api/v1/health"),up=payload&&payload.status==="UP";
+    $("healthTelemetry").textContent=up?"up":"degraded";$("healthValue").textContent=up?"UP":"Unknown";
+    $("healthDot").classList.toggle("lime",up);$("healthDot").classList.toggle("error",!up);
+    $("connectionStatus").lastElementChild.textContent=up?"API connected":"API degraded";
+  }catch(_error){
+    $("healthTelemetry").textContent="down";$("healthValue").textContent="DOWN";
+    $("healthDot").classList.add("error");$("connectionStatus").lastElementChild.textContent="API unavailable";
+  }
+}
+function setAuthMode(mode){
+  const isRegister=mode==="register";
+  $("loginTab").classList.toggle("active",!isRegister);$("registerTab").classList.toggle("active",isRegister);
+  $("loginTab").setAttribute("aria-selected",String(!isRegister));$("registerTab").setAttribute("aria-selected",String(isRegister));
+  $("authTitle").textContent=isRegister?"Create account":"Sign in";
+  $("authSubmit").querySelector("span").textContent=isRegister?"Create account":"Sign in";
+  $("password").autocomplete=isRegister?"new-password":"current-password";
+  $("passwordHelp").textContent=isRegister?"Choose a password with 12 or more characters.":"Use 12 or more characters.";
+  $("authForm").dataset.mode=mode;$("authError").hidden=true;
+}
+function showLoggedOut(){
+  state.account=null;setHidden($("loadingState"),true);setHidden($("authSection"),false);
+  setHidden($("setupSection"),true);setHidden($("workbenchSection"),true);setHidden($("billingNotice"),true);
+  setHidden($("signOutButton"),true);$("pageTitle").textContent="Start with a clear workspace.";
+  $("greetingEyebrow").textContent="AUTONOMOUS ENGINEER";$("authTelemetry").textContent="signed out";
+  $("paymentTelemetry").textContent="not checked";
+  const billing=new URLSearchParams(location.search).get("billing");
+  if(billing==="cancel"){$("authError").textContent="Card setup was canceled. No payment method was set up.";$("authError").hidden=false}
+  if(billing==="success"){$("authError").textContent="Setup was returned to the workspace. Confirming a card can take a moment.";$("authError").hidden=false}
+}
+function showLoggedIn(account){
+  state.account=account;setHidden($("loadingState"),true);setHidden($("authSection"),true);setHidden($("signOutButton"),false);
+  $("accountEmail").textContent=account.email||"Unavailable";$("authTelemetry").textContent="signed in";
+  if(account.paymentMethodSaved){
+    setHidden($("setupSection"),true);setHidden($("workbenchSection"),false);setHidden($("billingNotice"),true);
+    $("pageTitle").textContent="Welcome to the workbench.";$("greetingEyebrow").textContent="WORKSPACE / "+(account.email||"ACCOUNT");
+    $("accountMethod").innerHTML='<span class="method-state">Saved</span>';$("paymentTelemetry").textContent="saved";
+    $("readinessPayment").textContent="Saved";
+    loadProjects();
+  }else{
+    setHidden($("setupSection"),false);setHidden($("workbenchSection"),true);setHidden($("billingNotice"),false);
+    $("billingNoticeTitle").textContent="Card setup required";$("pageTitle").textContent="One step before the workbench.";
+    $("greetingEyebrow").textContent="WELCOME / "+(account.email||"ACCOUNT");
+    $("accountMethod").innerHTML='<span class="method-state">Not saved</span>';$("paymentTelemetry").textContent="not saved";
+    const billing=new URLSearchParams(location.search).get("billing");
+    if(billing==="success"){$("billingError").textContent="Stripe setup returned successfully. Confirmation may take a moment; refresh to check your card status.";$("billingError").hidden=false}
+    if(billing==="cancel"){$("billingError").textContent="Card setup was canceled. No payment method was set up.";$("billingError").hidden=false}
+  }
+}
+function renderProjects(projects){
+  const container=$("projectItems");
+  container.replaceChildren();
+  const projectSelect=$("taskProject");
+  projectSelect.replaceChildren();
+  if(projects.length===0){
+    $("projectListStatus").textContent="No projects yet. Create one above to get started.";
+    $("taskIntake").hidden=true;
+    $("taskItems").replaceChildren();
+    $("taskListStatus").textContent="Create a project before submitting a request.";
+    state.selectedProjectId=null;
+    return;
+  }
+  $("taskIntake").hidden=false;
+  const placeholder=document.createElement("option");
+  placeholder.value="";
+  placeholder.textContent="Choose a project";
+  projectSelect.append(placeholder);
+  for(const project of projects){
+    const option=document.createElement("option");
+    option.value=project.id;
+    option.textContent=project.name;
+    projectSelect.append(option);
+  }
+  const selectedProject=projects.some(project=>project.id===state.selectedProjectId)
+    ?state.selectedProjectId:projects[0].id;
+  state.selectedProjectId=selectedProject;
+  projectSelect.value=selectedProject;
+  $("projectListStatus").textContent=`${projects.length} project${projects.length===1?"":"s"} saved`;
+  for(const project of projects){
+    const article=document.createElement("article");
+    article.className="project-item";
+    const heading=document.createElement("div");
+    heading.className="project-item-heading";
+    const title=document.createElement("h4");
+    title.textContent=project.name;
+    const created=document.createElement("time");
+    created.dateTime=project.createdAt;
+    created.textContent=new Date(project.createdAt).toLocaleDateString();
+    heading.append(title,created);
+    const description=document.createElement("p");
+    description.textContent=project.description;
+    const objective=document.createElement("p");
+    objective.className="project-objective";
+    objective.textContent=`Objective: ${project.objective}`;
+    article.append(heading,description,objective);
+    container.append(article);
+  }
+  loadProjectTasks();
+}
+function renderTasks(tasks){
+  const container=$("taskItems");
+  container.replaceChildren();
+  if(tasks.length===0){
+    $("taskListStatus").textContent="No requests submitted for this project.";
+    return;
+  }
+  $("taskListStatus").textContent=`${tasks.length} request${tasks.length===1?"":"s"} saved · no work has started`;
+  for(const task of tasks){
+    const article=document.createElement("article");
+    article.className="project-item";
+    const heading=document.createElement("div");
+    heading.className="project-item-heading";
+    const status=document.createElement("span");
+    status.className="task-status";
+    status.textContent=task.status;
+    const created=document.createElement("time");
+    created.dateTime=task.createdAt;
+    created.textContent=new Date(task.createdAt).toLocaleString();
+    heading.append(status,created);
+    const description=document.createElement("p");
+    description.className="task-description";
+    description.textContent=task.description;
+    article.append(heading,description);
+    container.append(article);
+  }
+}
+async function loadProjectTasks(){
+  const projectId=state.selectedProjectId;
+  if(!projectId)return;
+  $("taskListStatus").textContent="Loading requests…";
+  try{
+    const tasks=await api(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks`);
+    if(projectId===state.selectedProjectId)renderTasks(Array.isArray(tasks)?tasks:[]);
+  }catch(error){
+    if(projectId===state.selectedProjectId){
+      $("taskListStatus").textContent=error.message||"Requests could not be loaded.";
+    }
+  }
+}
+async function loadProjects(){
+  const status=$("projectListStatus");
+  status.textContent="Loading projects…";
+  try{
+    const projects=await api("/api/v1/projects");
+    renderProjects(Array.isArray(projects)?projects:[]);
+  }catch(error){
+    status.textContent=error.message||"Projects could not be loaded.";
+  }
+}
+async function restoreSession(){
+  setHidden($("loadingState"),false);
+  if(!state.token){showLoggedOut();return}
+  try{showLoggedIn(await api("/api/v1/auth/me"))}
+  catch(error){
+    if(error.status===401){sessionStorage.removeItem(TOKEN_KEY);state.token=null}
+    showLoggedOut();
+  }
+}
+$("loginTab").addEventListener("click",()=>setAuthMode("login"));
+$("registerTab").addEventListener("click",()=>setAuthMode("register"));
+$("authForm").addEventListener("submit",async(event)=>{
+  event.preventDefault();
+  const mode=$("authForm").dataset.mode||"login",email=$("email").value.trim(),password=$("password").value,errorElement=$("authError");
+  errorElement.hidden=true;
+  if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){errorElement.textContent="Enter a valid email address.";errorElement.hidden=false;$("email").focus();return}
+  if(password.length<12){errorElement.textContent="Password must be at least 12 characters.";errorElement.hidden=false;$("password").focus();return}
+  const submit=$("authSubmit");submit.disabled=true;submit.querySelector("span").textContent=mode==="register"?"Creating account…":"Signing in…";
+  try{
+    const auth=await api(`/api/v1/auth/${mode}`,{method:"POST",body:JSON.stringify({email,password})});
+    state.token=auth.accessToken;sessionStorage.setItem(TOKEN_KEY,auth.accessToken);$("authForm").reset();await restoreSession();
+  }catch(error){errorElement.textContent=error.message||"The account request could not be completed.";errorElement.hidden=false}
+  finally{
+    submit.disabled=false;
+    submit.querySelector("span").textContent=mode==="register"?"Create account":"Sign in";
+  }
+});
+async function startCardSetup(){
+  const button=$("setupButton"),noticeButton=$("billingNoticeButton"),errorElement=$("billingError");
+  errorElement.hidden=true;button.disabled=true;noticeButton.disabled=true;button.querySelector("span").textContent="Opening Stripe…";
+  try{
+    const payload=await api("/api/v1/billing/setup-session",{method:"POST"});
+    if(!payload||typeof payload.checkoutUrl!=="string"||!payload.checkoutUrl.startsWith("https://"))throw{message:"Stripe did not return a valid setup URL. Please retry."};
+    window.location.assign(payload.checkoutUrl);
+  }catch(error){
+    errorElement.textContent=error.message||"Payment setup could not be started.";errorElement.hidden=false;
+    button.disabled=false;noticeButton.disabled=false;button.querySelector("span").textContent="Set up card with Stripe";
+  }
+}
+$("setupButton").addEventListener("click",startCardSetup);$("billingNoticeButton").addEventListener("click",startCardSetup);
+$("projectForm").addEventListener("submit",async(event)=>{
+  event.preventDefault();
+  const form=event.currentTarget,button=$("projectSubmit"),error=$("projectError");
+  error.hidden=true;
+  if(!form.reportValidity())return;
+  const values=new FormData(form);
+  button.disabled=true;button.querySelector("span").textContent="Creating…";
+  try{
+    await api("/api/v1/projects",{
+      method:"POST",
+      body:JSON.stringify({
+        name:values.get("name"),
+        description:values.get("description"),
+        objective:values.get("objective")
+      })
+    });
+    form.reset();
+    await loadProjects();
+  }catch(requestError){
+    error.textContent=requestError.message||"Project could not be created.";
+    error.hidden=false;
+  }finally{
+    button.disabled=false;button.querySelector("span").textContent="Create project";
+  }
+});
+$("refreshProjects").addEventListener("click",loadProjects);
+$("taskProject").addEventListener("change",event=>{
+  state.selectedProjectId=event.currentTarget.value||null;
+  loadProjectTasks();
+});
+$("taskForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,button=$("taskSubmit"),error=$("taskError");
+  error.hidden=true;
+  if(!form.reportValidity())return;
+  if(!state.selectedProjectId){
+    error.textContent="Choose a project before saving a request.";
+    error.hidden=false;
+    return;
+  }
+  const values=new FormData(form);
+  button.disabled=true;button.querySelector("span").textContent="Saving…";
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks`,{
+      method:"POST",
+      body:JSON.stringify({description:values.get("description")})
+    });
+    form.reset();
+    await loadProjectTasks();
+  }catch(requestError){
+    error.textContent=requestError.message||"Request could not be saved.";
+    error.hidden=false;
+  }finally{
+    button.disabled=false;button.querySelector("span").textContent="Save request";
+  }
+});
+$("signOutButton").addEventListener("click",async()=>{
+  const button=$("signOutButton");button.disabled=true;
+  try{if(state.token)await api("/api/v1/auth/logout",{method:"POST"})}catch(_error){}
+  finally{sessionStorage.removeItem(TOKEN_KEY);state.token=null;button.disabled=false;showLoggedOut()}
+});
+setAuthMode("login");checkHealth();restoreSession();
