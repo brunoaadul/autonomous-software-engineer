@@ -85,8 +85,22 @@ valid bearer token and a payment method confirmed by Stripe.
 - `GET /api/v1/projects/{projectId}/tasks` lists that project's requests,
   newest first. Requests for projects owned by another account return `404`.
 - Request descriptions are required and limited to 10,000 characters.
-- New requests have `SUBMITTED` status. Saving one does not start planning,
-  code changes, or execution.
+- New requests have `SUBMITTED` status. Saving one creates an initial
+  interpretation, clarification questions, and proposed implementation steps
+  without starting code changes or execution.
+- `PUT /api/v1/projects/{projectId}/tasks/{taskId}/review` approves or rejects
+  a submitted task plan. Approvals mark the task `APPROVED`; rejections mark it
+  `REJECTED` and require a reason. Repeated reviews are rejected.
+
+## Codebase inspection
+
+- `PUT /api/v1/projects/{projectId}/codebase` imports a public HTTPS Git
+  repository and performs a read-only structural inspection.
+- `GET /api/v1/projects/{projectId}/codebase` returns the saved repository URL,
+  revision, summary, and inspection time.
+- Inspection detects languages and common build tools, counts source files,
+  and summarizes top-level directories. The clone is temporary and is removed
+  after inspection.
 
 ## Payment-method setup
 
@@ -130,5 +144,6 @@ src/
 The backend currently provides health, account registration/login, bearer
 sessions, payment-method setup and gating, per-account project creation and
 listing, and project-scoped request intake. Project analysis, task
-planning/execution, repository import, and other workflows in the requirements
-document have not yet been implemented.
+execution, repository import, and other workflows in the requirements
+document have not yet been implemented. Submitted requests receive a
+deterministic initial interpretation and proposed implementation plan.
