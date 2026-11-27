@@ -11,9 +11,17 @@ import java.util.Locale;
 public class TaskInterpreter {
 
     public String interpretation(Project project, String description) {
+        return interpretation(project, description, List.of());
+    }
+
+    public String interpretation(Project project, String description, List<String> clarificationAnswers) {
         String objective = project.getObjective().trim();
-        return "Implement the requested change for project \"%s\". Project objective: %s"
+        String interpretation = "Implement the requested change for project \"%s\". Project objective: %s"
                 .formatted(project.getName().trim(), objective);
+        if (!clarificationAnswers.isEmpty()) {
+            interpretation += " Requester clarifications: " + String.join(" ", clarificationAnswers);
+        }
+        return interpretation;
     }
 
     public List<String> clarificationQuestions(String description) {
@@ -34,7 +42,12 @@ public class TaskInterpreter {
     }
 
     public List<String> implementationPlan(String description) {
-        String normalized = description.toLowerCase(Locale.ROOT);
+        return implementationPlan(description, List.of());
+    }
+
+    public List<String> implementationPlan(String description, List<String> clarificationAnswers) {
+        String normalized = (description + " " + String.join(" ", clarificationAnswers))
+                .toLowerCase(Locale.ROOT);
         List<String> plan = new ArrayList<>(List.of(
                 "Analyze the request and identify affected components.",
                 "Inspect the relevant existing implementation.",

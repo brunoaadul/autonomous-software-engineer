@@ -43,6 +43,19 @@ public class ProjectTaskController {
         return projectTaskService.submit(principal.accountId(), projectId, request);
     }
 
+    @PutMapping("/{taskId}/clarifications")
+    public ProjectTaskResponse answerClarifications(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID taskId,
+            @Valid @RequestBody AnswerProjectTaskClarificationsRequest request) {
+        return projectTaskService.answerClarifications(
+                principal.accountId(),
+                projectId,
+                taskId,
+                request);
+    }
+
     @PutMapping("/{taskId}/review")
     public ProjectTaskResponse reviewTask(
             @AuthenticationPrincipal AuthPrincipal principal,
@@ -54,5 +67,26 @@ public class ProjectTaskController {
                 projectId,
                 taskId,
                 request);
+    }
+
+    @PutMapping("/{taskId}/status")
+    public ProjectTaskResponse updateTaskStatus(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID taskId,
+            @Valid @RequestBody UpdateProjectTaskStatusRequest request) {
+        return projectTaskService.updateStatus(
+                principal.accountId(),
+                projectId,
+                taskId,
+                request);
+    }
+
+    @GetMapping("/{taskId}/history")
+    public List<ProjectTaskStatusEventResponse> getTaskHistory(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID taskId) {
+        return projectTaskService.history(principal.accountId(), projectId, taskId);
     }
 }

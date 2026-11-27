@@ -134,7 +134,9 @@ function renderTasks(tasks){
     $("taskListStatus").textContent="No requests submitted for this project.";
     return;
   }
-  $("taskListStatus").textContent=`${tasks.length} request${tasks.length===1?"":"s"} saved · no work has started`;
+  const completedCount=tasks.filter(task=>task.status==="COMPLETED").length;
+  const activeCount=tasks.filter(task=>task.status==="IN_PROGRESS").length;
+  $("taskListStatus").textContent=`${tasks.length} request${tasks.length===1?"":"s"} saved · ${completedCount} complete · ${activeCount} in progress`;
   for(const task of tasks){
     const article=document.createElement("article");
     article.className="project-item";
@@ -163,11 +165,46 @@ function renderTasks(tasks){
       const label=document.createElement("strong");
       label.textContent="Questions to clarify";
       const list=document.createElement("ul");
-      for(const question of task.clarifications){
-        const item=document.createElement("li");item.textContent=question;list.append(item);
-      }
+      const answers=Array.isArray(task.clarificationAnswers)?task.clarificationAnswers:[];
+      task.clarifications.forEach((question,index)=>{
+        const item=document.createElement("li");
+        item.textContent=question;
+        if(answers[index]&&task.status!=="SUBMITTED"){
+          const answer=document.createElement("p");
+          answer.className="clarification-answer";
+          answer.textContent=`Answer: ${answers[index]}`;
+          item.append(answer);
+        }
+        list.append(item);
+      });
       clarification.append(label,list);
       article.append(clarification);
+      if(task.status==="SUBMITTED"){
+        const form=document.createElement("form");
+        form.className="clarification-form";
+        form.dataset.taskId=task.id;
+        task.clarifications.forEach((question,index)=>{
+          const field=document.createElement("div");
+          field.className="field";
+          const fieldLabel=document.createElement("label");
+          fieldLabel.textContent=question;
+          const textarea=document.createElement("textarea");
+          textarea.name="answer";
+          textarea.rows=2;
+          textarea.maxLength=2000;
+          textarea.required=true;
+          textarea.value=answers[index]||"";
+          fieldLabel.append(textarea);
+          field.append(fieldLabel);
+          form.append(field);
+        });
+        const submit=document.createElement("button");
+        submit.type="submit";
+        submit.className="task-review-button secondary";
+        submit.textContent=answers.length?"Update answers":"Save answers";
+        form.append(submit);
+        article.append(form);
+      }
     }
     if(Array.isArray(task.implementationPlan)&&task.implementationPlan.length){
       const plan=document.createElement("div");
@@ -186,6 +223,8 @@ function renderTasks(tasks){
         review.className="task-review";
         const approve=document.createElement("button");
         approve.type="button";approve.className="task-review-button";approve.dataset.review="APPROVE";approve.dataset.taskId=task.id;approve.textContent="Approve plan";
+        approve.disabled=Array.isArray(task.clarifications)&&task.clarifications.length>0
+          &&(!Array.isArray(task.clarificationAnswers)||task.clarificationAnswers.length!==task.clarifications.length);
         const reject=document.createElement("button");
         reject.type="button";reject.className="task-review-button secondary";reject.dataset.review="REJECT";reject.dataset.taskId=task.id;reject.textContent="Reject plan";
         review.append(approve,reject);article.append(review);
@@ -195,6 +234,32 @@ function renderTasks(tasks){
         reviewResult.textContent=`Review reason: ${task.reviewReason}`;
         article.append(reviewResult);
       }
+    const statusActions={
+      APPROVED:[["START","Mark in progress"]],
+      IN_PROGRESS:[["COMPLETE","Mark complete"],["BLOCK","Mark blocked"]],
+      BLOCKED:[["RESUME","Resume work"]]
+    }[task.status]||[];
+    if(statusActions.length){
+      const actions=document.createElement("div");
+      actions.className="task-review";
+      for(const [action,label] of statusActions){
+        const button=document.createElement("button");
+        button.type="button";
+        button.className="task-review-button"+(action==="BLOCK"?" secondary":"");
+        button.dataset.taskAction=action;
+        button.dataset.taskId=task.id;
+        button.textContent=label;
+        actions.append(button);
+      }
+      article.append(actions);
+    }
+    const history=document.createElement("details");
+    history.className="task-analysis task-history";
+    history.dataset.taskId=task.id;
+    const historySummary=document.createElement("summary");
+    historySummary.textContent="Activity history";
+    history.append(historySummary);
+    article.append(history);
     container.append(article);
   }
 }
@@ -332,6 +397,86 @@ $("taskItems").addEventListener("click",async event=>{
     await loadProjectTasks();
   }catch(error){
     $("taskError").textContent=error.message||"The task review could not be saved.";
+    $("taskError").hidden=false;
+    button.disabled=false;
+  }
+});
+$("taskItems").addEventListener("click",async event=>{
+  const button=event.target.closest("[data-task-action]");
+  if(!button)return;
+  const action=button.dataset.taskAction;
+  let reason=null;
+  if(action==="BLOCK"){
+    reason=window.prompt("Why is this task blocked?");
+    if(reason===null)return;
+    if(!reason.trim()){
+      $("taskError").textContent="Enter a reason to mark this task as blocked.";
+      $("taskError").hidden=false;
+      return;
+    }
+  }
+  button.disabled=true;
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(button.dataset.taskId)}/status`,{
+      method:"PUT",
+      body:JSON.stringify({action,reason})
+    });
+    $("taskError").hidden=true;
+    await loadProjectTasks();
+  }catch(error){
+    $("taskError").textContent=error.message||"Task status could not be updated.";
+    $("taskError").hidden=false;
+    button.disabled=false;
+  }
+});
+$("taskItems").addEventListener("toggle",async event=>{
+  const details=event.target;
+  if(!details.matches("details.task-history")||!details.open||details.dataset.loaded==="true")return;
+  details.dataset.loaded="true";
+  const list=document.createElement("ol");
+  const loading=document.createElement("p");
+  loading.textContent="Loading activity…";
+  details.append(loading,list);
+  try{
+    const history=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(details.dataset.taskId)}/history`);
+    loading.remove();
+    if(!Array.isArray(history)||history.length===0){
+      loading.textContent="No activity recorded yet.";
+      details.append(loading);
+      return;
+    }
+    for(const entry of history){
+      const item=document.createElement("li");
+      const transition=entry.fromStatus
+        ?`${entry.fromStatus} → ${entry.toStatus}`
+        :entry.toStatus;
+      item.textContent=`${new Date(entry.createdAt).toLocaleString()}: ${transition}${entry.reason?` — ${entry.reason}`:""}`;
+      list.append(item);
+    }
+  }catch(error){
+    details.dataset.loaded="false";
+    loading.textContent=error.message||"Activity history could not be loaded.";
+    list.remove();
+    details.append(loading);
+  }
+},true);
+$("taskItems").addEventListener("submit",async event=>{
+  const form=event.target.closest(".clarification-form");
+  if(!form)return;
+  event.preventDefault();
+  if(!form.reportValidity())return;
+  const button=form.querySelector('button[type="submit"]');
+  const answers=Array.from(form.querySelectorAll('textarea[name="answer"]'),field=>field.value);
+  button.disabled=true;
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(form.dataset.taskId)}/clarifications`,{
+      method:"PUT",
+      body:JSON.stringify({answers})
+    });
+    $("taskError").hidden=true;
+    await loadProjectTasks();
+  }catch(error){
+    $("taskError").textContent=error.message||"Clarification answers could not be saved.";
     $("taskError").hidden=false;
     button.disabled=false;
   }

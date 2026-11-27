@@ -12,6 +12,7 @@ public record ProjectTaskResponse(
         TaskStatus status,
         String interpretation,
         List<String> clarifications,
+        List<String> clarificationAnswers,
         List<String> implementationPlan,
         String reviewReason,
         Instant reviewedAt,

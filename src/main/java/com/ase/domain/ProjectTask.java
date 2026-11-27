@@ -37,6 +37,9 @@ public class ProjectTask {
     @Column(name = "clarifications", length = 10000)
     private String clarifications;
 
+    @Column(name = "clarification_answers", length = 10000)
+    private String clarificationAnswers;
+
     @Column(name = "implementation_plan", length = 10000)
     private String implementationPlan;
 
@@ -68,6 +71,10 @@ public class ProjectTask {
         this.clarifications = clarifications;
     }
 
+    public void setClarificationAnswers(String clarificationAnswers) {
+        this.clarificationAnswers = clarificationAnswers;
+    }
+
     public void setImplementationPlan(String implementationPlan) {
         this.implementationPlan = implementationPlan;
     }
@@ -82,6 +89,22 @@ public class ProjectTask {
         this.status = TaskStatus.REJECTED;
         this.reviewReason = reason;
         this.reviewedAt = Instant.now();
+    }
+
+    public boolean canTransitionTo(TaskStatus nextStatus) {
+        return switch (status) {
+            case APPROVED -> nextStatus == TaskStatus.IN_PROGRESS;
+            case IN_PROGRESS -> nextStatus == TaskStatus.BLOCKED || nextStatus == TaskStatus.COMPLETED;
+            case BLOCKED -> nextStatus == TaskStatus.IN_PROGRESS;
+            default -> false;
+        };
+    }
+
+    public void transitionTo(TaskStatus nextStatus) {
+        if (!canTransitionTo(nextStatus)) {
+            throw new IllegalStateException("Invalid task status transition.");
+        }
+        this.status = nextStatus;
     }
 
     public UUID getId() {
@@ -102,6 +125,10 @@ public class ProjectTask {
 
     public String getClarifications() {
         return clarifications;
+    }
+
+    public String getClarificationAnswers() {
+        return clarificationAnswers;
     }
 
     public String getImplementationPlan() {

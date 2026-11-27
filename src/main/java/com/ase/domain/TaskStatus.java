@@ -3,5 +3,8 @@ package com.ase.domain;
 public enum TaskStatus {
     SUBMITTED,
     APPROVED,
-    REJECTED
+    REJECTED,
+    IN_PROGRESS,
+    BLOCKED,
+    COMPLETED
 }
