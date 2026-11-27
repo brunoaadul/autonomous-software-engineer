@@ -91,6 +91,16 @@ valid bearer token and a payment method confirmed by Stripe.
 - `PUT /api/v1/projects/{projectId}/tasks/{taskId}/review` approves or rejects
   a submitted task plan. Approvals mark the task `APPROVED`; rejections mark it
   `REJECTED` and require a reason. Repeated reviews are rejected.
+- `PUT /api/v1/projects/{projectId}/tasks/{taskId}/clarifications` saves an
+  ordered `answers` array for the generated clarification questions. The
+  answers update the task interpretation and plan; every question must be
+  answered before approval. Answers can be revised until the task is reviewed.
+- `PUT /api/v1/projects/{projectId}/tasks/{taskId}/status` advances an approved
+  task through `IN_PROGRESS`, `BLOCKED`, and `COMPLETED`. Blocking requires a
+  reason; only valid lifecycle transitions are accepted.
+- `GET /api/v1/projects/{projectId}/tasks/{taskId}/history` returns the
+  timestamped submission, review, and progress transitions. These actions
+  update workflow state only; they do not execute code.
 
 ## Codebase inspection
 
