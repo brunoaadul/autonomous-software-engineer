@@ -101,6 +101,9 @@ valid bearer token and a payment method confirmed by Stripe.
 - `GET /api/v1/projects/{projectId}/tasks/{taskId}/history` returns the
   timestamped submission, review, and progress transitions. These actions
   update workflow state only; they do not execute code.
+- `GET /api/v1/projects/{projectId}/progress` reports owner-scoped task totals
+  by status and the percentage completed (`completed / total`, rounded to the
+  nearest whole percent; empty projects report 0%).
 
 ## Codebase inspection
 
