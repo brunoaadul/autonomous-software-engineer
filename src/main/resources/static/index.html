@@ -183,9 +183,9 @@
             <section class="task-intake" id="taskIntake" hidden aria-labelledby="taskIntakeTitle">
               <div class="project-list-heading">
                 <h3 id="taskIntakeTitle">Engineering requests</h3>
-                <span class="availability">SUBMISSION ONLY</span>
+                <span class="availability">INTERPRETATION ENABLED</span>
               </div>
-              <p class="empty-copy">Describe what you need in plain language. Requests are saved for later; they are not planned or executed yet.</p>
+              <p class="empty-copy">Describe what you need in plain language. The system creates an initial interpretation, identifies missing context, and proposes implementation steps; it does not edit code yet.</p>
               <div class="field">
                 <label for="taskProject">Project</label>
                 <select id="taskProject" name="projectId" required></select>
@@ -203,6 +203,32 @@
               </form>
               <p class="project-list-status" id="taskListStatus" aria-live="polite">Select a project to view requests.</p>
               <div class="project-items" id="taskItems"></div>
+            </section>
+            <section class="task-intake" id="codebaseSection" hidden aria-labelledby="codebaseTitle">
+              <div class="project-list-heading">
+                <h3 id="codebaseTitle">Codebase understanding</h3>
+                <span class="availability">REPOSITORY INSPECTION</span>
+              </div>
+              <p class="empty-copy">Import a public HTTPS Git repository to detect its languages, build tools, source layout, and revision.</p>
+              <form id="codebaseForm">
+                <div class="field">
+                  <label for="repositoryUrl">Repository HTTPS URL</label>
+                  <input id="repositoryUrl" name="repositoryUrl" type="url" maxlength="2048" placeholder="https://github.com/example/project.git" required>
+                </div>
+                <p class="form-error" id="codebaseError" role="alert" aria-live="assertive" hidden></p>
+                <button class="button primary project-submit" id="codebaseSubmit" type="submit">
+                  <span>Import and inspect</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </form>
+              <article class="project-item codebase-result" id="codebaseResult" hidden>
+                <div class="project-item-heading">
+                  <h4 id="codebaseRepository">Repository</h4>
+                  <time id="codebaseRevision">unknown</time>
+                </div>
+                <p id="codebaseSummary">No codebase inspection saved.</p>
+                <time id="codebaseInspectedAt"></time>
+              </article>
             </section>
             <div class="disabled-editor" aria-disabled="true">
               <div class="editor-header"><span>engineering workflow</span><span>NOT AVAILABLE YET</span></div>

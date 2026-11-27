@@ -105,6 +105,14 @@ button,input,textarea,select{font:inherit} button,a{-webkit-tap-highlight-color:
 .task-intake .availability{align-self:center}
 .task-status{color:var(--steel);font:800 10px/1.3 var(--font-mono);letter-spacing:.08em}
 .task-description{white-space:pre-wrap}
+.task-analysis{margin:12px 0 0!important;padding-top:10px;border-top:1px solid var(--line)}
+.task-analysis strong{display:block;margin-bottom:6px;color:var(--ink);font:800 10px/1.4 var(--font-mono);letter-spacing:.07em;text-transform:uppercase}
+.task-analysis ul,.task-analysis ol{margin:6px 0 0;padding-left:20px}
+.task-analysis li{margin:4px 0}
+.codebase-result time:last-child{display:block;margin-top:12px;color:var(--steel);font:11px/1.4 var(--font-mono)}
+.task-review{display:flex;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.task-review-button{min-height:34px;padding:8px 12px;border:1px solid var(--ink);background:var(--ink);color:white;font:800 10px/1 var(--font-mono);letter-spacing:.05em;cursor:pointer}
+.task-review-button.secondary{background:transparent;color:var(--ink)}
 .readiness-card .eyebrow{color:#bac5ba}
 .readiness-row{display:flex;justify-content:space-between;gap:12px;padding:14px 0;border-top:1px solid rgba(244,243,234,.15);font-size:12px}
 .readiness-row>span{display:flex;align-items:center;gap:8px}.readiness-row strong{color:var(--lime)}

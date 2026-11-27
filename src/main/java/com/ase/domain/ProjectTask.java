@@ -31,6 +31,21 @@ public class ProjectTask {
     @Column(nullable = false, length = 20)
     private TaskStatus status;
 
+    @Column(name = "interpretation", length = 10000)
+    private String interpretation;
+
+    @Column(name = "clarifications", length = 10000)
+    private String clarifications;
+
+    @Column(name = "implementation_plan", length = 10000)
+    private String implementationPlan;
+
+    @Column(name = "review_reason", length = 2000)
+    private String reviewReason;
+
+    @Column(name = "reviewed_at")
+    private Instant reviewedAt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -45,6 +60,30 @@ public class ProjectTask {
         this.createdAt = Instant.now();
     }
 
+    public void setInterpretation(String interpretation) {
+        this.interpretation = interpretation;
+    }
+
+    public void setClarifications(String clarifications) {
+        this.clarifications = clarifications;
+    }
+
+    public void setImplementationPlan(String implementationPlan) {
+        this.implementationPlan = implementationPlan;
+    }
+
+    public void approve() {
+        this.status = TaskStatus.APPROVED;
+        this.reviewReason = null;
+        this.reviewedAt = Instant.now();
+    }
+
+    public void reject(String reason) {
+        this.status = TaskStatus.REJECTED;
+        this.reviewReason = reason;
+        this.reviewedAt = Instant.now();
+    }
+
     public UUID getId() {
         return id;
     }
@@ -55,6 +94,30 @@ public class ProjectTask {
 
     public TaskStatus getStatus() {
         return status;
+    }
+
+    public String getInterpretation() {
+        return interpretation;
+    }
+
+    public String getClarifications() {
+        return clarifications;
+    }
+
+    public String getImplementationPlan() {
+        return implementationPlan;
+    }
+
+    public String getReviewReason() {
+        return reviewReason;
+    }
+
+    public Instant getReviewedAt() {
+        return reviewedAt;
+    }
+
+    public Project getProject() {
+        return project;
     }
 
     public Instant getCreatedAt() {

@@ -47,7 +47,7 @@ function setAuthMode(mode){
 }
 function showLoggedOut(){
   state.account=null;setHidden($("loadingState"),true);setHidden($("authSection"),false);
-  setHidden($("setupSection"),true);setHidden($("workbenchSection"),true);setHidden($("billingNotice"),true);
+  setHidden($("setupSection"),true);setHidden($("workbenchSection"),true);setHidden($("billingNotice"),true);setHidden($("codebaseSection"),true);
   setHidden($("signOutButton"),true);$("pageTitle").textContent="Start with a clear workspace.";
   $("greetingEyebrow").textContent="AUTONOMOUS ENGINEER";$("authTelemetry").textContent="signed out";
   $("paymentTelemetry").textContent="not checked";
@@ -82,12 +82,14 @@ function renderProjects(projects){
   if(projects.length===0){
     $("projectListStatus").textContent="No projects yet. Create one above to get started.";
     $("taskIntake").hidden=true;
+    $("codebaseSection").hidden=true;
     $("taskItems").replaceChildren();
     $("taskListStatus").textContent="Create a project before submitting a request.";
     state.selectedProjectId=null;
     return;
   }
   $("taskIntake").hidden=false;
+  $("codebaseSection").hidden=false;
   const placeholder=document.createElement("option");
   placeholder.value="";
   placeholder.textContent="Choose a project";
@@ -123,6 +125,7 @@ function renderProjects(projects){
     container.append(article);
   }
   loadProjectTasks();
+  loadCodebaseInspection();
 }
 function renderTasks(tasks){
   const container=$("taskItems");
@@ -148,6 +151,50 @@ function renderTasks(tasks){
     description.className="task-description";
     description.textContent=task.description;
     article.append(heading,description);
+    if(task.interpretation){
+      const interpretation=document.createElement("p");
+      interpretation.className="task-analysis";
+      interpretation.textContent=`Interpretation: ${task.interpretation}`;
+      article.append(interpretation);
+    }
+    if(Array.isArray(task.clarifications)&&task.clarifications.length){
+      const clarification=document.createElement("div");
+      clarification.className="task-analysis";
+      const label=document.createElement("strong");
+      label.textContent="Questions to clarify";
+      const list=document.createElement("ul");
+      for(const question of task.clarifications){
+        const item=document.createElement("li");item.textContent=question;list.append(item);
+      }
+      clarification.append(label,list);
+      article.append(clarification);
+    }
+    if(Array.isArray(task.implementationPlan)&&task.implementationPlan.length){
+      const plan=document.createElement("div");
+      plan.className="task-analysis";
+      const label=document.createElement("strong");
+      label.textContent="Proposed implementation plan";
+      const list=document.createElement("ol");
+      for(const step of task.implementationPlan){
+        const item=document.createElement("li");item.textContent=step;list.append(item);
+      }
+      plan.append(label,list);
+      article.append(plan);
+    }
+      if(task.status==="SUBMITTED"){
+        const review=document.createElement("div");
+        review.className="task-review";
+        const approve=document.createElement("button");
+        approve.type="button";approve.className="task-review-button";approve.dataset.review="APPROVE";approve.dataset.taskId=task.id;approve.textContent="Approve plan";
+        const reject=document.createElement("button");
+        reject.type="button";reject.className="task-review-button secondary";reject.dataset.review="REJECT";reject.dataset.taskId=task.id;reject.textContent="Reject plan";
+        review.append(approve,reject);article.append(review);
+      }else if(task.reviewReason){
+        const reviewResult=document.createElement("p");
+        reviewResult.className="task-analysis";
+        reviewResult.textContent=`Review reason: ${task.reviewReason}`;
+        article.append(reviewResult);
+      }
     container.append(article);
   }
 }
@@ -161,6 +208,28 @@ async function loadProjectTasks(){
   }catch(error){
     if(projectId===state.selectedProjectId){
       $("taskListStatus").textContent=error.message||"Requests could not be loaded.";
+    }
+  }
+}
+async function loadCodebaseInspection(){
+  const projectId=state.selectedProjectId;
+  if(!projectId)return;
+  $("codebaseResult").hidden=true;
+  try{
+    const inspection=await api(`/api/v1/projects/${encodeURIComponent(projectId)}/codebase`);
+    if(projectId!==state.selectedProjectId)return;
+    if(!inspection||!inspection.repositoryUrl)return;
+    $("codebaseResult").hidden=false;
+    $("codebaseRepository").textContent=inspection.repositoryUrl;
+    $("codebaseRevision").textContent=inspection.repositoryRevision||"unknown";
+    $("codebaseSummary").textContent=inspection.summary||"No summary available.";
+    $("codebaseInspectedAt").textContent=inspection.inspectedAt
+      ?`Inspected ${new Date(inspection.inspectedAt).toLocaleString()}`
+      :"";
+  }catch(error){
+    if(projectId===state.selectedProjectId){
+      $("codebaseError").textContent=error.message||"Codebase inspection could not be loaded.";
+      $("codebaseError").hidden=false;
     }
   }
 }
@@ -243,6 +312,29 @@ $("refreshProjects").addEventListener("click",loadProjects);
 $("taskProject").addEventListener("change",event=>{
   state.selectedProjectId=event.currentTarget.value||null;
   loadProjectTasks();
+  loadCodebaseInspection();
+});
+$("taskItems").addEventListener("click",async event=>{
+  const button=event.target.closest("[data-review]");
+  if(!button)return;
+  const decision=button.dataset.review;
+  let reason=null;
+  if(decision==="REJECT"){
+    reason=window.prompt("Explain why this plan should be rejected:");
+    if(reason===null)return;
+  }
+  button.disabled=true;
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(button.dataset.taskId)}/review`,{
+      method:"PUT",
+      body:JSON.stringify({decision,reason})
+    });
+    await loadProjectTasks();
+  }catch(error){
+    $("taskError").textContent=error.message||"The task review could not be saved.";
+    $("taskError").hidden=false;
+    button.disabled=false;
+  }
 });
 $("taskForm").addEventListener("submit",async event=>{
   event.preventDefault();
@@ -268,6 +360,31 @@ $("taskForm").addEventListener("submit",async event=>{
     error.hidden=false;
   }finally{
     button.disabled=false;button.querySelector("span").textContent="Save request";
+  }
+});
+$("codebaseForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,button=$("codebaseSubmit"),error=$("codebaseError");
+  error.hidden=true;
+  if(!form.reportValidity())return;
+  if(!state.selectedProjectId){
+    error.textContent="Choose a project before importing a repository.";
+    error.hidden=false;
+    return;
+  }
+  const values=new FormData(form);
+  button.disabled=true;button.querySelector("span").textContent="Importing…";
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/codebase`,{
+      method:"PUT",
+      body:JSON.stringify({repositoryUrl:values.get("repositoryUrl")})
+    });
+    await loadCodebaseInspection();
+  }catch(requestError){
+    error.textContent=requestError.message||"Repository could not be inspected.";
+    error.hidden=false;
+  }finally{
+    button.disabled=false;button.querySelector("span").textContent="Import and inspect";
   }
 });
 $("signOutButton").addEventListener("click",async()=>{

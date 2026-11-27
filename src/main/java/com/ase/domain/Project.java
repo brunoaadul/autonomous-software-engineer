@@ -34,6 +34,18 @@ public class Project {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "repository_url", length = 2048)
+    private String repositoryUrl;
+
+    @Column(name = "repository_revision", length = 100)
+    private String repositoryRevision;
+
+    @Column(name = "codebase_summary", length = 10000)
+    private String codebaseSummary;
+
+    @Column(name = "codebase_inspected_at")
+    private Instant codebaseInspectedAt;
+
     protected Project() {
     }
 
@@ -64,5 +76,32 @@ public class Project {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public String getRepositoryUrl() {
+        return repositoryUrl;
+    }
+
+    public String getRepositoryRevision() {
+        return repositoryRevision;
+    }
+
+    public String getCodebaseSummary() {
+        return codebaseSummary;
+    }
+
+    public Instant getCodebaseInspectedAt() {
+        return codebaseInspectedAt;
+    }
+
+    public void setCodebaseInspection(
+            String repositoryUrl,
+            String repositoryRevision,
+            String codebaseSummary,
+            Instant codebaseInspectedAt) {
+        this.repositoryUrl = repositoryUrl;
+        this.repositoryRevision = repositoryRevision;
+        this.codebaseSummary = codebaseSummary;
+        this.codebaseInspectedAt = codebaseInspectedAt;
     }
 }
