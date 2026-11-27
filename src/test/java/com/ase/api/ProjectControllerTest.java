@@ -324,6 +324,79 @@ class ProjectControllerTest {
                 .andExpect(jsonPath("$[5].toStatus").value("COMPLETED"));
     }
 
+    @Test
+    void summarizesProjectProgressByStatusAndRestrictsAccessToOwner() throws Exception {
+        RegisteredAccount owner = register("progress-summary-owner");
+        RegisteredAccount other = register("progress-summary-other");
+        enablePaymentMethod(owner.accountId());
+        enablePaymentMethod(other.accountId());
+        UUID projectId = createProject(owner);
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/progress", projectId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalTasks").value(0))
+                .andExpect(jsonPath("$.completionPercent").value(0));
+
+        UUID completedTaskId = submitTaskWithoutClarifications(owner, projectId);
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, completedTaskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, completedTaskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"START\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, completedTaskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"COMPLETE\"}"))
+                .andExpect(status().isOk());
+
+        UUID activeTaskId = submitTaskWithoutClarifications(owner, projectId);
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, activeTaskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, activeTaskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"START\"}"))
+                .andExpect(status().isOk());
+
+        submitTaskWithoutClarifications(owner, projectId);
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/progress", projectId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalTasks").value(3))
+                .andExpect(jsonPath("$.submittedTasks").value(1))
+                .andExpect(jsonPath("$.inProgressTasks").value(1))
+                .andExpect(jsonPath("$.completedTasks").value(1))
+                .andExpect(jsonPath("$.completionPercent").value(33));
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/progress", projectId)
+                        .header("Authorization", "Bearer " + other.token()))
+                .andExpect(status().isNotFound());
+    }
+
+    private UUID submitTaskWithoutClarifications(RegisteredAccount account, UUID projectId) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/projects/{projectId}/tasks", projectId)
+                        .header("Authorization", "Bearer " + account.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"description":"Implement the audit endpoint with acceptance criteria and tests, then verify the response remains stable."}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.clarifications.length()").value(0))
+                .andReturn();
+        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("id").asText());
+    }
+
     private UUID createProject(RegisteredAccount account) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/projects")
                         .header("Authorization", "Bearer " + account.token())
