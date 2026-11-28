@@ -239,13 +239,44 @@
                 <time id="codebaseInspectedAt"></time>
               </article>
             </section>
-            <div class="disabled-editor" aria-disabled="true">
-              <div class="editor-header"><span>engineering workflow</span><span>NOT AVAILABLE YET</span></div>
-              <div class="editor-body">
-                <span class="editor-line">Request planning, code changes, and execution will be added in a later feature.</span>
+            <section class="task-intake" id="commandSection" hidden aria-labelledby="commandTitle">
+              <div class="project-list-heading">
+                <h3 id="commandTitle">Terminal execution</h3>
+                <span class="availability">ALLOWLISTED COMMANDS</span>
               </div>
-            </div>
-            <button class="button disabled-button" type="button" disabled>Planning and execution unavailable</button>
+              <p class="empty-copy">Run approved development commands in the selected project's isolated workspace. Dangerous shell syntax and unapproved executables are blocked.</p>
+              <form id="commandForm">
+                <div class="field">
+                  <label for="commandTask">Active engineering task</label>
+                  <select id="commandTask" name="taskId" required></select>
+                </div>
+                <div class="field">
+                  <label for="commandExecutable">Executable</label>
+                  <select id="commandExecutable" name="executable">
+                    <option value="java">java</option>
+                    <option value="git">git</option>
+                    <option value="mvn">maven (mvn)</option>
+                    <option value="npm">npm</option>
+                    <option value="gradle">gradle</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="commandArguments">Arguments as JSON</label>
+                  <input id="commandArguments" name="arguments" type="text" value='["-version"]' maxlength="10000" required>
+                </div>
+                <div class="field">
+                  <label for="commandTimeout">Timeout in seconds</label>
+                  <input id="commandTimeout" name="timeoutSeconds" type="number" min="1" max="300" value="30" required>
+                </div>
+                <p class="form-error" id="commandError" role="alert" aria-live="assertive" hidden></p>
+                <button class="button primary project-submit" id="commandSubmit" type="submit">
+                  <span>Start command</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </form>
+              <p class="project-list-status" id="commandListStatus" aria-live="polite">Select an active task to view command history.</p>
+              <div class="project-items" id="commandItems"></div>
+            </section>
           </article>
 
           <aside class="readiness-card" aria-labelledby="readinessTitle">
@@ -265,7 +296,7 @@
             </div>
             <div class="readiness-row">
               <span>Task execution</span>
-              <strong class="muted-value">Unavailable</strong>
+              <strong>Allowlisted</strong>
             </div>
           </aside>
         </section>

@@ -169,6 +169,23 @@ parent traversal, and `.git` internals. File changes are recorded in
 PostgreSQL. This feature does not yet generate or autonomously apply source
 code as part of the engineering task lifecycle.
 
+## Terminal command execution
+
+Approved or active engineering tasks can start allowlisted commands in the
+project workspace:
+
+- `POST /api/v1/projects/{projectId}/tasks/{taskId}/commands`
+- `GET /api/v1/projects/{projectId}/tasks/{taskId}/commands`
+- `GET /api/v1/projects/{projectId}/tasks/{taskId}/commands/{executionId}`
+- `PUT /api/v1/projects/{projectId}/tasks/{taskId}/commands/{executionId}/cancel`
+
+The start request uses `{"executable":"java","arguments":["-version"],"timeoutSeconds":30}`.
+Supported executables are `java`, `git`, `mvn`, `npm`, and `gradle`. The service
+allows only known build/read operations, rejects shell metacharacters, removes
+credential-like environment variables, restricts execution to the project
+workspace, applies a one-to-five-minute timeout, truncates large output, and
+persists command status, exit code, stdout, stderr, and timestamps.
+
 ## Payment-method setup
 
 `POST /api/v1/billing/setup-session` (authenticated) returns a Stripe Checkout

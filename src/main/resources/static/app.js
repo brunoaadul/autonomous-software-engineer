@@ -131,6 +131,10 @@ function renderProjects(projects){
 function renderTasks(tasks){
   const container=$("taskItems");
   container.replaceChildren();
+  const commandTask=$("commandTask");
+  if(commandTask){
+    commandTask.replaceChildren();
+  }
   if(tasks.length===0){
     $("taskListStatus").textContent="No requests submitted for this project.";
     return;
@@ -138,6 +142,17 @@ function renderTasks(tasks){
   const completedCount=tasks.filter(task=>task.status==="COMPLETED").length;
   const activeCount=tasks.filter(task=>task.status==="IN_PROGRESS").length;
   $("taskListStatus").textContent=`${tasks.length} request${tasks.length===1?"":"s"} saved · ${completedCount} complete · ${activeCount} in progress`;
+  const runnableTasks=tasks.filter(task=>task.status==="APPROVED"||task.status==="IN_PROGRESS");
+  if(commandTask){
+    for(const task of runnableTasks){
+      const option=document.createElement("option");
+      option.value=task.id;
+      option.textContent=`${task.status} · ${task.description.slice(0,80)}`;
+      commandTask.append(option);
+    }
+  }
+  $("commandSection").hidden=runnableTasks.length===0;
+  if(runnableTasks.length>0)loadCommandExecutions(runnableTasks[0].id);
   for(const task of tasks){
     const article=document.createElement("article");
     article.className="project-item";
@@ -303,6 +318,47 @@ function renderTasks(tasks){
     history.append(historySummary);
     article.append(history);
     container.append(article);
+  }
+}
+async function loadCommandExecutions(taskId){
+  if(!state.selectedProjectId||!taskId)return;
+  $("commandListStatus").textContent="Loading command history…";
+  try{
+    const executions=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/commands`);
+    const container=$("commandItems");
+    container.replaceChildren();
+    if(!Array.isArray(executions)||executions.length===0){
+      $("commandListStatus").textContent="No commands executed for this task.";
+      return;
+    }
+    $("commandListStatus").textContent=`${executions.length} command execution${executions.length===1?"":"s"}`;
+    for(const execution of executions){
+      const article=document.createElement("article");
+      article.className="project-item";
+      const heading=document.createElement("div");
+      heading.className="project-item-heading";
+      const status=document.createElement("span");
+      status.className="task-status";
+      status.textContent=execution.status;
+      const command=document.createElement("time");
+      command.textContent=`${execution.executable} ${(execution.arguments||[]).join(" ")}`;
+      heading.append(status,command);
+      const output=document.createElement("pre");
+      output.textContent=(execution.stdout||execution.stderr||"No output yet.");
+      output.style.whiteSpace="pre-wrap";
+      article.append(heading,output);
+      if(execution.status==="RUNNING"){
+        const button=document.createElement("button");
+        button.type="button";
+        button.className="text-button";
+        button.textContent="Cancel";
+        button.dataset.executionId=execution.id;
+        article.append(button);
+      }
+      container.append(article);
+    }
+  }catch(error){
+    $("commandListStatus").textContent=error.message||"Command history could not be loaded.";
   }
 }
 async function loadProjectTasks(){
@@ -572,6 +628,64 @@ $("taskForm").addEventListener("submit",async event=>{
     error.hidden=false;
   }finally{
     button.disabled=false;button.querySelector("span").textContent="Save request";
+  }
+});
+$("commandTask").addEventListener("change",event=>{
+  loadCommandExecutions(event.currentTarget.value);
+});
+$("commandForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,button=$("commandSubmit"),error=$("commandError");
+  error.hidden=true;
+  if(!form.reportValidity())return;
+  const taskId=$("commandTask").value;
+  if(!taskId||!state.selectedProjectId){
+    error.textContent="Choose an approved or active task.";
+    error.hidden=false;
+    return;
+  }
+  let argumentsValue=[];
+  try{
+    argumentsValue=JSON.parse($("commandArguments").value);
+    if(!Array.isArray(argumentsValue)||argumentsValue.some(value=>typeof value!=="string")){
+      throw new Error("Arguments must be a JSON array of strings.");
+    }
+  }catch(parseError){
+    error.textContent=parseError.message||"Arguments must be valid JSON.";
+    error.hidden=false;
+    return;
+  }
+  button.disabled=true;button.querySelector("span").textContent="Starting…";
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/commands`,{
+      method:"POST",
+      body:JSON.stringify({
+        executable:$("commandExecutable").value,
+        arguments:argumentsValue,
+        timeoutSeconds:Number($("commandTimeout").value)
+      })
+    });
+    await loadCommandExecutions(taskId);
+  }catch(requestError){
+    error.textContent=requestError.message||"Command could not be started.";
+    error.hidden=false;
+  }finally{
+    button.disabled=false;button.querySelector("span").textContent="Start command";
+  }
+});
+$("commandItems").addEventListener("click",async event=>{
+  const button=event.target.closest("button[data-execution-id]");
+  if(!button)return;
+  const taskId=$("commandTask").value;
+  button.disabled=true;
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/commands/${encodeURIComponent(button.dataset.executionId)}/cancel`,{
+      method:"PUT"
+    });
+    await loadCommandExecutions(taskId);
+  }catch(requestError){
+    $("commandError").textContent=requestError.message||"Command could not be cancelled.";
+    $("commandError").hidden=false;
   }
 });
 $("codebaseForm").addEventListener("submit",async event=>{

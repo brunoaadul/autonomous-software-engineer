@@ -402,6 +402,67 @@ class ProjectControllerTest {
     }
 
     @Test
+    void executesAllowlistedCommandsForApprovedTasksAndPersistsOutput() throws Exception {
+        RegisteredAccount owner = register("terminal-owner");
+        RegisteredAccount other = register("terminal-other");
+        enablePaymentMethod(owner.accountId());
+        enablePaymentMethod(other.accountId());
+        UUID projectId = createProject(owner);
+
+        UUID taskId = submitTaskWithoutClarifications(owner, projectId);
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/review", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/projects/{projectId}/tasks/{taskId}/status", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"START\"}"))
+                .andExpect(status().isOk());
+
+        MvcResult started = mockMvc.perform(post(
+                        "/api/v1/projects/{projectId}/tasks/{taskId}/commands", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"executable":"java","arguments":["-version"],"timeoutSeconds":30}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.executable").value("java"))
+                .andExpect(jsonPath("$.status").value(org.hamcrest.Matchers.oneOf(
+                        "RUNNING", "SUCCEEDED", "FAILED", "TIMED_OUT")))
+                .andReturn();
+        UUID executionId = UUID.fromString(objectMapper.readTree(started.getResponse().getContentAsString())
+                .get("id").asText());
+
+        mockMvc.perform(get(
+                        "/api/v1/projects/{projectId}/tasks/{taskId}/commands/{executionId}",
+                        projectId, taskId, executionId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(executionId.toString()))
+                .andExpect(jsonPath("$.startedAt").isNotEmpty());
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/tasks/{taskId}/commands", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+
+        mockMvc.perform(post("/api/v1/projects/{projectId}/tasks/{taskId}/commands", projectId, taskId)
+                        .header("Authorization", "Bearer " + other.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"executable\":\"java\",\"arguments\":[\"-version\"],\"timeoutSeconds\":30}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(post("/api/v1/projects/{projectId}/tasks/{taskId}/commands", projectId, taskId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"executable\":\"rm\",\"arguments\":[\"-rf\",\"/\"],\"timeoutSeconds\":30}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void createsModifiesAndRejectsUnsafeFileChangesWithinOwnedWorkspace() throws Exception {
         RegisteredAccount owner = register("file-owner");
         RegisteredAccount other = register("file-other");
