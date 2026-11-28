@@ -15,17 +15,27 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class ProjectFileService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ProjectFileService.class);
 
     private final ProjectRepository projectRepository;
     private final ProjectFileChangeRepository fileChangeRepository;
@@ -67,6 +77,80 @@ public class ProjectFileService {
                 request.content());
         change.apply();
         return toResponse(fileChangeRepository.save(change));
+    }
+
+    @Transactional
+    public List<ProjectFileChangeResponse> applyVerifiedRepair(
+            UUID accountId,
+            UUID projectId,
+            List<VerifiedProjectFileChange> changes) {
+        Project project = findOwnedProject(accountId, projectId);
+        if (changes == null || changes.isEmpty() || changes.size() > 5) {
+            throw badRequest("A repair must change between one and five source files.");
+        }
+
+        List<PreparedRepairChange> prepared = new ArrayList<>();
+        Set<String> paths = new HashSet<>();
+        for (VerifiedProjectFileChange change : changes) {
+            String normalized = normalizePath(change.path());
+            if (!paths.add(normalized) || change.proposedContent() == null
+                    || change.proposedContent().length() > 50000) {
+                throw badRequest("The verified repair contains an invalid or duplicate file change.");
+            }
+            Path target = resolveWorkspaceFile(projectId, normalized);
+            verifyNoSymlinkPath(projectId, target);
+            String current = Files.isRegularFile(target) ? readUtf8(target) : null;
+            if (!Objects.equals(current, change.expectedContent())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "A project file changed while the repair was being verified.");
+            }
+            prepared.add(new PreparedRepairChange(normalized, target, current, change.proposedContent()));
+        }
+
+        List<PreparedRepairChange> applied = new ArrayList<>();
+        try {
+            for (PreparedRepairChange change : prepared) {
+                verifyNoSymlinkPath(projectId, change.target());
+                String current = Files.isRegularFile(change.target()) ? readUtf8(change.target()) : null;
+                if (!Objects.equals(current, change.previousContent())) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "A project file changed while the repair was being applied.");
+                }
+                Files.createDirectories(change.target().getParent());
+                writeAtomically(change.target(), change.proposedContent());
+                applied.add(change);
+            }
+
+            List<ProjectFileChangeResponse> responses = new ArrayList<>();
+            for (PreparedRepairChange change : prepared) {
+                FileChangeAction action = change.previousContent() == null
+                        ? FileChangeAction.CREATE
+                        : FileChangeAction.MODIFY;
+                ProjectFileChange history = new ProjectFileChange(
+                        project,
+                        change.path(),
+                        action,
+                        FileChangeStatus.APPLIED,
+                        change.previousContent(),
+                        change.proposedContent());
+                history.apply();
+                responses.add(toResponse(fileChangeRepository.save(history)));
+            }
+            return List.copyOf(responses);
+        } catch (IOException | RuntimeException exception) {
+            boolean restored = rollbackRepair(applied, exception);
+            if (exception instanceof ResponseStatusException responseStatusException) {
+                throw responseStatusException;
+            }
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    restored
+                            ? "The verified repair could not be applied; previous file contents were restored."
+                            : "The verified repair could not be applied and some previous file contents could not be restored. Inspect the project workspace.",
+                    exception);
+        }
     }
 
     @Transactional
@@ -217,6 +301,77 @@ public class ProjectFileService {
             throw badRequest("Git internals cannot be modified.");
         }
         return target;
+    }
+
+    private void verifyNoSymlinkPath(UUID projectId, Path target) {
+        Path root = workspaceRoot.resolve(projectId.toString()).normalize();
+        Path current = root;
+        try {
+            if (!Files.isDirectory(root) || Files.isSymbolicLink(root)) {
+                throw badRequest("The project workspace is not a valid directory.");
+            }
+            for (Path segment : root.relativize(target)) {
+                current = current.resolve(segment);
+                if (Files.isSymbolicLink(current)) {
+                    throw badRequest("Repairs cannot modify symbolic links.");
+                }
+            }
+            Path existingParent = current.getParent();
+            while (existingParent != null && !Files.exists(existingParent)) {
+                existingParent = existingParent.getParent();
+            }
+            if (!target.startsWith(root) || existingParent == null
+                    || !existingParent.toRealPath().startsWith(root.toRealPath())) {
+                throw badRequest("The repair path must stay within the project workspace.");
+            }
+        } catch (IOException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The repair path is invalid.", exception);
+        }
+    }
+
+    private static void writeAtomically(Path target, String content) throws IOException {
+        Path temporary = Files.createTempFile(target.getParent(), ".ase-repair-", ".tmp");
+        try {
+            if (Files.isRegularFile(target)) {
+                Files.copy(target, temporary, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+            }
+            Files.writeString(
+                    temporary,
+                    content,
+                    StandardCharsets.UTF_8,
+                    StandardOpenOption.WRITE,
+                    StandardOpenOption.TRUNCATE_EXISTING);
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException exception) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static boolean rollbackRepair(List<PreparedRepairChange> applied, Exception cause) {
+        boolean restored = true;
+        for (int index = applied.size() - 1; index >= 0; index--) {
+            PreparedRepairChange change = applied.get(index);
+            try {
+                if (change.previousContent() == null) {
+                    Files.deleteIfExists(change.target());
+                } else {
+                    writeAtomically(change.target(), change.previousContent());
+                }
+            } catch (IOException rollbackException) {
+                restored = false;
+                LOGGER.error("Could not restore project file {} after a repair apply failure.",
+                        change.path(), rollbackException);
+                cause.addSuppressed(rollbackException);
+            }
+        }
+        return restored;
+    }
+
+    private record PreparedRepairChange(String path, Path target, String previousContent, String proposedContent) {
     }
 
     private static String normalizePath(String path) {

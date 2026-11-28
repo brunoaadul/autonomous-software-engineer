@@ -2,6 +2,7 @@ package com.ase.api;
 
 import com.ase.application.AccountBillingService;
 import com.ase.application.ContainerTestRunner;
+import com.ase.application.ModelProvider;
 import com.ase.infrastructure.AccountRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -61,6 +63,9 @@ class ProjectTestControllerTest {
 
     @MockitoBean
     private ContainerTestRunner containerTestRunner;
+
+    @MockitoBean
+    private ModelProvider modelProvider;
 
     @AfterEach
     void cleanWorkspaces() throws Exception {
@@ -178,6 +183,72 @@ class ProjectTestControllerTest {
         assertTrue(completed.get("output").asText().contains("simulated runner failure"));
     }
 
+    @Test
+    void appliesOnlyRepairsThatPassAnIsolatedTestRerun() throws Exception {
+        RegisteredAccount account = register("test-repair");
+        enablePaymentMethod(account.accountId());
+        UUID projectId = createProject(account);
+        UUID taskId = submitApprovedTask(account, projectId);
+
+        Path projectWorkspace = Path.of(workspaceRoot).resolve(projectId.toString());
+        createdWorkspaces.add(projectWorkspace);
+        Files.createDirectories(projectWorkspace.resolve("src/main/java/example"));
+        Files.writeString(projectWorkspace.resolve("pom.xml"), "<project/>");
+        Path sourceFile = projectWorkspace.resolve("src/main/java/example/Calculator.java");
+        String originalSource = "package example;\npublic class Calculator { public int value() { return 0; } }";
+        String verifiedSource = "package example;\npublic class Calculator { public int value() { return 42; } }";
+        String rejectedSource = "package example;\npublic class Calculator { public int value() { return 43; } }";
+        Files.writeString(sourceFile, originalSource);
+
+        TestRepairPlan firstPlan = new TestRepairPlan(
+                "The calculator returns the default value instead of the expected result.",
+                "Return the expected value from Calculator.value.",
+                List.of(new ProposedRepairChange("src/main/java/example/Calculator.java", verifiedSource)));
+        TestRepairPlan secondPlan = new TestRepairPlan(
+                "A later test run exposed another expected value.",
+                "Try a different result value.",
+                List.of(new ProposedRepairChange("src/main/java/example/Calculator.java", rejectedSource)));
+        when(modelProvider.generate(anyString(), anyString()))
+                .thenReturn(objectMapper.writeValueAsString(firstPlan), objectMapper.writeValueAsString(secondPlan));
+
+        AtomicInteger executions = new AtomicInteger();
+        when(containerTestRunner.execute(any(), any(), anyString(), any(), anyInt()))
+                .thenAnswer(invocation -> {
+                    int execution = executions.incrementAndGet();
+                    Path sandbox = invocation.getArgument(1);
+                    Path sandboxSource = sandbox.resolve("src/main/java/example/Calculator.java");
+                    if (execution == 2) {
+                        assertEquals(verifiedSource, Files.readString(sandboxSource));
+                        return new ContainerTestRunner.TestProcessResult(0, "Tests passed.", false);
+                    }
+                    if (execution == 4) {
+                        assertEquals(rejectedSource, Files.readString(sandboxSource));
+                        return new ContainerTestRunner.TestProcessResult(1, "The proposed fix still fails.", false);
+                    }
+                    return new ContainerTestRunner.TestProcessResult(
+                            1,
+                            "Tests run: 1, Failures: 1, AssertionError: expected a calculated result. attempt-" + execution,
+                            false);
+                });
+
+        UUID failedRunId = runFailingTest(account, projectId, taskId);
+        JsonNode appliedRepair = startAndWaitForRepair(account, projectId, taskId, failedRunId);
+        assertEquals("APPLIED", appliedRepair.get("status").asText());
+        assertEquals(0, appliedRepair.get("verificationExitCode").asInt());
+        assertEquals(verifiedSource, Files.readString(sourceFile));
+        mockMvc.perform(get("/api/v1/projects/{projectId}/codebase/files/history", projectId)
+                        .header("Authorization", "Bearer " + account.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].path").value("src/main/java/example/Calculator.java"))
+                .andExpect(jsonPath("$[0].status").value("APPLIED"));
+
+        UUID secondFailedRunId = runFailingTest(account, projectId, taskId);
+        JsonNode rejectedRepair = startAndWaitForRepair(account, projectId, taskId, secondFailedRunId);
+        assertEquals("VERIFICATION_FAILED", rejectedRepair.get("status").asText());
+        assertEquals(1, rejectedRepair.get("verificationExitCode").asInt());
+        assertEquals(verifiedSource, Files.readString(sourceFile));
+    }
+
     private JsonNode waitForCompletion(String token, UUID projectId, UUID taskId, UUID runId) throws Exception {
         long deadline = System.currentTimeMillis() + 5000;
         JsonNode response = null;
@@ -196,6 +267,60 @@ class ProjectTestControllerTest {
             Thread.sleep(20);
         }
         throw new AssertionError("Test execution did not complete before timeout: " + response);
+    }
+
+    private UUID runFailingTest(RegisteredAccount account, UUID projectId, UUID taskId) throws Exception {
+        MvcResult started = mockMvc.perform(post(
+                        "/api/v1/projects/{projectId}/tasks/{taskId}/test-runs", projectId, taskId)
+                        .header("Authorization", "Bearer " + account.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"framework":"MAVEN","timeoutSeconds":60}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(started.getResponse().getContentAsString())
+                .get("id").asText());
+        JsonNode completed = waitForCompletion(account.token(), projectId, taskId, runId);
+        assertEquals("FAILED", completed.get("status").asText());
+        return runId;
+    }
+
+    private JsonNode startAndWaitForRepair(
+            RegisteredAccount account,
+            UUID projectId,
+            UUID taskId,
+            UUID runId) throws Exception {
+        mockMvc.perform(post(
+                        "/api/v1/projects/{projectId}/tasks/{taskId}/test-runs/{runId}/repairs",
+                        projectId,
+                        taskId,
+                        runId)
+                        .header("Authorization", "Bearer " + account.token()))
+                .andExpect(status().isAccepted());
+        long deadline = System.currentTimeMillis() + 10000;
+        JsonNode response = null;
+        while (System.currentTimeMillis() < deadline) {
+            MvcResult result = mockMvc.perform(get(
+                            "/api/v1/projects/{projectId}/tasks/{taskId}/test-runs/{runId}/repairs",
+                            projectId,
+                            taskId,
+                            runId)
+                            .header("Authorization", "Bearer " + account.token()))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            JsonNode repairs = objectMapper.readTree(result.getResponse().getContentAsString());
+            if (!repairs.isEmpty()) {
+                response = repairs.get(0);
+                String status = response.get("status").asText();
+                if (!status.equals("QUEUED") && !status.equals("ANALYZING")
+                        && !status.equals("VERIFYING") && !status.equals("APPLYING")) {
+                    return response;
+                }
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Test repair did not complete before timeout: " + response);
     }
 
     private UUID submitApprovedTask(RegisteredAccount account, UUID projectId) throws Exception {
