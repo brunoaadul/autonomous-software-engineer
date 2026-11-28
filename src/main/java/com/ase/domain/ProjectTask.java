@@ -40,6 +40,15 @@ public class ProjectTask {
     @Column(name = "clarification_answers", length = 10000)
     private String clarificationAnswers;
 
+    @Column(name = "acceptance_criteria", length = 10000)
+    private String acceptanceCriteria;
+
+    @Column(name = "assumptions", length = 5000)
+    private String assumptions;
+
+    @Column(name = "conflicts", length = 5000)
+    private String conflicts;
+
     @Column(name = "implementation_plan", length = 10000)
     private String implementationPlan;
 
@@ -73,6 +82,18 @@ public class ProjectTask {
 
     public void setClarificationAnswers(String clarificationAnswers) {
         this.clarificationAnswers = clarificationAnswers;
+    }
+
+    public void setAcceptanceCriteria(String acceptanceCriteria) {
+        this.acceptanceCriteria = acceptanceCriteria;
+    }
+
+    public void setAssumptions(String assumptions) {
+        this.assumptions = assumptions;
+    }
+
+    public void setConflicts(String conflicts) {
+        this.conflicts = conflicts;
     }
 
     public void setImplementationPlan(String implementationPlan) {
@@ -129,6 +150,18 @@ public class ProjectTask {
 
     public String getClarificationAnswers() {
         return clarificationAnswers;
+    }
+
+    public String getAcceptanceCriteria() {
+        return acceptanceCriteria;
+    }
+
+    public String getAssumptions() {
+        return assumptions;
+    }
+
+    public String getConflicts() {
+        return conflicts;
     }
 
     public String getImplementationPlan() {

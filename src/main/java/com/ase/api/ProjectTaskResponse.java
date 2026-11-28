@@ -13,7 +13,11 @@ public record ProjectTaskResponse(
         String interpretation,
         List<String> clarifications,
         List<String> clarificationAnswers,
+        List<String> acceptanceCriteria,
+        List<String> assumptions,
+        List<String> conflicts,
         List<String> implementationPlan,
+        List<ImplementationTaskResponse> implementationTasks,
         String reviewReason,
         Instant reviewedAt,
         Instant createdAt) {

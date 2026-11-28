@@ -16,6 +16,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -98,15 +99,34 @@ class ProjectControllerTest {
                         .header("Authorization", "Bearer " + owner.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"description":"Add a CSV export endpoint and cover it with tests."}
+                                {"description":"Add a CSV export API endpoint, update the persistence schema and UI, then verify behavior with tests."}
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.description").value("Add a CSV export endpoint and cover it with tests."))
+                .andExpect(jsonPath("$.description").value("Add a CSV export API endpoint, update the persistence schema and UI, then verify behavior with tests."))
                 .andExpect(jsonPath("$.status").value("SUBMITTED"))
                 .andExpect(jsonPath("$.interpretation").isNotEmpty())
                 .andExpect(jsonPath("$.clarifications").isArray())
+                .andExpect(jsonPath("$.acceptanceCriteria.length()").value(3))
+                .andExpect(jsonPath("$.assumptions").isArray())
+                .andExpect(jsonPath("$.conflicts").isArray())
                 .andExpect(jsonPath("$.implementationPlan").isArray())
-                .andExpect(jsonPath("$.implementationPlan.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(5)));
+                .andExpect(jsonPath("$.implementationPlan.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(5)))
+                .andExpect(jsonPath("$.implementationTasks.length()").value(8))
+                .andExpect(jsonPath("$.implementationTasks[0].id").value(1))
+                .andExpect(jsonPath("$.implementationTasks[0].dependsOn.length()").value(0))
+                .andExpect(jsonPath("$.implementationTasks[1].dependsOn[0]").value(1))
+                .andExpect(jsonPath("$.implementationTasks[2].dependsOn[0]").value(2))
+                .andExpect(jsonPath("$.implementationTasks[3].dependsOn[0]").value(2))
+                .andExpect(jsonPath("$.implementationTasks[4].dependsOn[0]").value(2))
+                .andExpect(jsonPath("$.implementationTasks[5].dependsOn.length()").value(5))
+                .andExpect(jsonPath("$.implementationTasks[5].dependsOn[0]").value(1))
+                .andExpect(jsonPath("$.implementationTasks[5].dependsOn[4]").value(5))
+                .andExpect(jsonPath("$.implementationTasks[6].dependsOn[0]").value(6))
+                .andExpect(jsonPath("$.implementationTasks[7].dependsOn[0]").value(7))
+                .andExpect(jsonPath("$.implementationTasks[0].priority").value("MEDIUM"))
+                .andExpect(jsonPath("$.implementationTasks[5].priority").value("HIGH"))
+                .andExpect(jsonPath("$.implementationTasks[6].priority").value("HIGH"))
+                .andExpect(jsonPath("$.implementationTasks[7].priority").value("MEDIUM"));
 
         mockMvc.perform(get("/api/v1/projects/{projectId}/tasks", projectId)
                         .header("Authorization", "Bearer " + owner.token()))
@@ -149,6 +169,63 @@ class ProjectControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.projectId").value(projectId.toString()))
                 .andExpect(jsonPath("$.repositoryUrl").doesNotExist());
+    }
+
+    @Test
+    void managesPersistentProjectMemoryAndUsesItDuringTaskIntake() throws Exception {
+        RegisteredAccount owner = register("memory-owner");
+        RegisteredAccount other = register("memory-other");
+        enablePaymentMethod(owner.accountId());
+        enablePaymentMethod(other.accountId());
+        UUID projectId = createProject(owner);
+
+        MvcResult createdMemory = mockMvc.perform(post("/api/v1/projects/{projectId}/memory", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "API convention",
+                                  "content": "All public endpoints use the /api/v1 prefix."
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("API convention"))
+                .andReturn();
+        UUID entryId = UUID.fromString(objectMapper.readTree(createdMemory.getResponse().getContentAsString())
+                .get("id").asText());
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/memory", projectId)
+                        .header("Authorization", "Bearer " + other.token()))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(post("/api/v1/projects/{projectId}/tasks", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\":\"Add the new endpoint and verify it with integration tests.\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.interpretation").value(
+                        org.hamcrest.Matchers.containsString("All public endpoints use the /api/v1 prefix.")));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/memory/{entryId}", projectId, entryId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "Updated API convention",
+                                  "content": "Version public endpoints under /api/v2."
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("Version public endpoints under /api/v2."));
+
+        mockMvc.perform(delete("/api/v1/projects/{projectId}/memory/{entryId}", projectId, entryId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/memory", projectId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
@@ -322,6 +399,67 @@ class ProjectControllerTest {
                 .andExpect(jsonPath("$[0].toStatus").value("SUBMITTED"))
                 .andExpect(jsonPath("$[3].reason").value("Waiting for API credentials."))
                 .andExpect(jsonPath("$[5].toStatus").value("COMPLETED"));
+    }
+
+    @Test
+    void createsModifiesAndRejectsUnsafeFileChangesWithinOwnedWorkspace() throws Exception {
+        RegisteredAccount owner = register("file-owner");
+        RegisteredAccount other = register("file-other");
+        enablePaymentMethod(owner.accountId());
+        enablePaymentMethod(other.accountId());
+        UUID projectId = createProject(owner);
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/codebase/files", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"path":"src/example.txt","content":"first version"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.action").value("CREATE"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/codebase/files", projectId)
+                        .param("path", "src/example.txt")
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("first version"));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/codebase/files", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"path":"src/example.txt","content":"second version"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value("MODIFY"))
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+
+        mockMvc.perform(post("/api/v1/projects/{projectId}/codebase/files/proposals", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"path":"src/proposed.txt","content":"proposed version","action":"CREATE"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PROPOSED"));
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/codebase/files", projectId)
+                        .header("Authorization", "Bearer " + other.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"path\":\"other.txt\",\"content\":\"blocked\"}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(put("/api/v1/projects/{projectId}/codebase/files", projectId)
+                        .header("Authorization", "Bearer " + owner.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"path\":\"../outside.txt\",\"content\":\"unsafe\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/codebase/files/history", projectId)
+                        .header("Authorization", "Bearer " + owner.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3));
     }
 
     @Test

@@ -115,6 +115,7 @@ button,input,textarea,select{font:inherit} button,a{-webkit-tap-highlight-color:
 .task-analysis strong{display:block;margin-bottom:6px;color:var(--ink);font:800 10px/1.4 var(--font-mono);letter-spacing:.07em;text-transform:uppercase}
 .task-analysis ul,.task-analysis ol{margin:6px 0 0;padding-left:20px}
 .task-analysis li{margin:4px 0}
+.implementation-task-meta{display:block;color:var(--steel);font:10px/1.5 var(--font-mono)}
 .clarification-form{display:grid;gap:12px;margin-top:12px}
 .clarification-form .field{margin:0}
 .clarification-form label{display:grid;gap:6px;color:var(--steel);font-size:12px;line-height:1.5}

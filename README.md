@@ -22,6 +22,9 @@ variables as needed:
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret | unset |
 | `BILLING_SUCCESS_URL` | Checkout success redirect URL | `http://localhost:8080/?billing=success` |
 | `BILLING_CANCEL_URL` | Checkout cancel redirect URL | `http://localhost:8080/?billing=cancel` |
+| `AI_PROVIDER` | Task analysis provider (`offline` or `ollama`) | `offline` |
+| `OLLAMA_BASE_URL` | Loopback Ollama URL (only used when provider is `ollama`) | `http://localhost:11434` |
+| `OLLAMA_MODEL` | Locally installed Ollama model | `qwen2.5-coder:7b` |
 
 Database schema changes are applied by Flyway at startup. Keep Stripe keys in
 environment-specific secret storage; never commit them.
@@ -45,10 +48,11 @@ The production-minded web console is served from the Spring origin at
 `src/main/resources/static/`, with no separate frontend build.
 
 The UI distinguishes API health from product readiness. It supports creating
-and listing projects and saving natural-language requests after payment-method
-setup; planning and execution are not implemented yet. Stripe Checkout setup
-does not charge or hold funds and does not enable recurring billing. The
-default setup return URLs point back to `http://localhost:8080/`; override
+and listing projects and submitting requests for review after payment-method
+setup. Request planning and project memory are available through the API; the
+product does not execute generated code. Stripe Checkout setup does not charge
+or hold funds and does not enable recurring billing. The default setup return
+URLs point back to `http://localhost:8080/`; override
 `BILLING_SUCCESS_URL` and `BILLING_CANCEL_URL` when deploying behind a different
 public origin.
 
@@ -86,8 +90,21 @@ valid bearer token and a payment method confirmed by Stripe.
   newest first. Requests for projects owned by another account return `404`.
 - Request descriptions are required and limited to 10,000 characters.
 - New requests have `SUBMITTED` status. Saving one creates an initial
-  interpretation, clarification questions, and proposed implementation steps
-  without starting code changes or execution.
+  interpretation, clarification questions, acceptance criteria, assumptions,
+  potential conflicts, and proposed implementation steps without starting code
+  changes or execution.
+- Each task response includes `implementationTasks`, a structured version of
+  the plan with 1-based per-plan IDs, `HIGH`/`MEDIUM`/`LOW` priorities, and
+  dependency IDs. Independent preparation steps can share a prerequisite;
+  implementation follows all preparation steps, and verification follows
+  implementation. Priorities reflect task importance and verification work
+  stays within the approved plan; this does not execute the tasks.
+- Task analysis uses a deterministic offline implementation by default. To use
+  a locally running Ollama service, set `AI_PROVIDER=ollama` and configure
+  `OLLAMA_BASE_URL` and `OLLAMA_MODEL`. Only loopback HTTP URLs are accepted;
+  task and project text is not sent to a third-party model service. Ollama
+  failures are surfaced rather than silently replaced with a deterministic
+  response.
 - `PUT /api/v1/projects/{projectId}/tasks/{taskId}/review` approves or rejects
   a submitted task plan. Approvals mark the task `APPROVED`; rejections mark it
   `REJECTED` and require a reason. Repeated reviews are rejected.
@@ -105,6 +122,18 @@ valid bearer token and a payment method confirmed by Stripe.
   by status and the percentage completed (`completed / total`, rounded to the
   nearest whole percent; empty projects report 0%).
 
+## Persistent project memory
+
+- `GET /api/v1/projects/{projectId}/memory` lists saved project notes, newest
+  first.
+- `POST /api/v1/projects/{projectId}/memory` creates a note with a `title`
+  (maximum 120 characters) and `content` (maximum 4,000 characters).
+- `PUT /api/v1/projects/{projectId}/memory/{entryId}` updates a note, and
+  `DELETE` on the same path removes it.
+- Memory is scoped to the owning project and included as context in future
+  task analysis. The offline analyzer incorporates a bounded excerpt; Ollama
+  receives the bounded saved context as part of the local analysis request.
+
 ## Codebase inspection
 
 - `PUT /api/v1/projects/{projectId}/codebase` imports a public HTTPS Git
@@ -112,8 +141,33 @@ valid bearer token and a payment method confirmed by Stripe.
 - `GET /api/v1/projects/{projectId}/codebase` returns the saved repository URL,
   revision, summary, and inspection time.
 - Inspection detects languages and common build tools, counts source files,
-  and summarizes top-level directories. The clone is temporary and is removed
-  after inspection.
+  and summarizes top-level directories. Successful clones are retained in an
+  isolated project workspace for subsequent file operations.
+
+## Project workspace files
+
+Successful repository imports are retained in an isolated workspace for the
+project. Account owners can:
+
+- `GET /api/v1/projects/{projectId}/codebase/files?path=<relative-path>` read a
+  UTF-8 project file.
+- `PUT /api/v1/projects/{projectId}/codebase/files` create or modify a project
+  file with `{"path":"src/example.txt","content":"..."}`.
+- `DELETE /api/v1/projects/{projectId}/codebase/files?path=<relative-path>`
+  delete a project file.
+- `POST /api/v1/projects/{projectId}/codebase/files/proposals` create a proposed
+  file change.
+- `PUT /api/v1/projects/{projectId}/codebase/files/proposals/{changeId}/apply`
+  apply a proposed change.
+- `PUT /api/v1/projects/{projectId}/codebase/files/proposals/{changeId}/reject`
+  reject a proposed change with `{"reason":"..."}`.
+- `GET /api/v1/projects/{projectId}/codebase/files/history` list file-change
+  history.
+
+Workspace operations are project-owner scoped and reject absolute paths,
+parent traversal, and `.git` internals. File changes are recorded in
+PostgreSQL. This feature does not yet generate or autonomously apply source
+code as part of the engineering task lifecycle.
 
 ## Payment-method setup
 
@@ -154,9 +208,8 @@ src/
     java/com/ase/      Automated tests
 ```
 
-The backend currently provides health, account registration/login, bearer
-sessions, payment-method setup and gating, per-account project creation and
-listing, and project-scoped request intake. Project analysis, task
-execution, repository import, and other workflows in the requirements
-document have not yet been implemented. Submitted requests receive a
-deterministic initial interpretation and proposed implementation plan.
+The backend provides health, account registration/login, bearer sessions,
+payment-method setup and gating, per-account projects and persistent project
+memory, read-only codebase import/inspection, project-scoped request analysis,
+structured proposed plans, human review, task status/history, and progress
+summaries. It does not write or execute code in imported repositories.

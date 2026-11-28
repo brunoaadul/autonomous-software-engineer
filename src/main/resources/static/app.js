@@ -160,6 +160,25 @@ function renderTasks(tasks){
       interpretation.textContent=`Interpretation: ${task.interpretation}`;
       article.append(interpretation);
     }
+    for(const [labelText,values] of [
+      ["Acceptance criteria",task.acceptanceCriteria],
+      ["Assumptions",task.assumptions],
+      ["Conflicts",task.conflicts]
+    ]){
+      if(!Array.isArray(values)||values.length===0)continue;
+      const section=document.createElement("div");
+      section.className="task-analysis";
+      const label=document.createElement("strong");
+      label.textContent=labelText;
+      const list=document.createElement("ul");
+      for(const value of values){
+        const item=document.createElement("li");
+        item.textContent=value;
+        list.append(item);
+      }
+      section.append(label,list);
+      article.append(section);
+    }
     if(Array.isArray(task.clarifications)&&task.clarifications.length){
       const clarification=document.createElement("div");
       clarification.className="task-analysis";
@@ -207,7 +226,29 @@ function renderTasks(tasks){
         article.append(form);
       }
     }
-    if(Array.isArray(task.implementationPlan)&&task.implementationPlan.length){
+    if(Array.isArray(task.implementationTasks)&&task.implementationTasks.length){
+      const plan=document.createElement("div");
+      plan.className="task-analysis";
+      const label=document.createElement("strong");
+      label.textContent="Proposed implementation tasks";
+      const list=document.createElement("ol");
+      for(const implementationTask of task.implementationTasks){
+        const item=document.createElement("li");
+        item.className="implementation-task";
+        const description=document.createElement("span");
+        description.textContent=implementationTask.description;
+        const metadata=document.createElement("span");
+        metadata.className="implementation-task-meta";
+        const dependencies=implementationTask.dependsOn.length
+          ?implementationTask.dependsOn.map(id=>`Task ${id}`).join(", ")
+          :"None";
+        metadata.textContent=`Priority: ${implementationTask.priority} · Depends on: ${dependencies}`;
+        item.append(description,metadata);
+        list.append(item);
+      }
+      plan.append(label,list);
+      article.append(plan);
+    }else if(Array.isArray(task.implementationPlan)&&task.implementationPlan.length){
       const plan=document.createElement("div");
       plan.className="task-analysis";
       const label=document.createElement("strong");

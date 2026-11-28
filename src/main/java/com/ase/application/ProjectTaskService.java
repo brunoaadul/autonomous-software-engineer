@@ -30,16 +30,19 @@ public class ProjectTaskService {
     private final ProjectTaskRepository projectTaskRepository;
     private final ProjectTaskStatusEventRepository statusEventRepository;
     private final TaskInterpreter taskInterpreter;
+    private final ProjectMemoryService projectMemoryService;
 
     public ProjectTaskService(
             ProjectRepository projectRepository,
             ProjectTaskRepository projectTaskRepository,
             ProjectTaskStatusEventRepository statusEventRepository,
-            TaskInterpreter taskInterpreter) {
+            TaskInterpreter taskInterpreter,
+            ProjectMemoryService projectMemoryService) {
         this.projectRepository = projectRepository;
         this.projectTaskRepository = projectTaskRepository;
         this.statusEventRepository = statusEventRepository;
         this.taskInterpreter = taskInterpreter;
+        this.projectMemoryService = projectMemoryService;
     }
 
     @Transactional
@@ -47,9 +50,17 @@ public class ProjectTaskService {
         Project project = findOwnedProject(accountId, projectId);
         String description = request.description().trim();
         ProjectTask task = new ProjectTask(project, description);
-        task.setInterpretation(taskInterpreter.interpretation(project, description));
-        task.setClarifications(join(taskInterpreter.clarificationQuestions(description)));
-        task.setImplementationPlan(join(taskInterpreter.implementationPlan(description)));
+        TaskAnalysis analysis = taskInterpreter.analyze(
+                project,
+                description,
+                List.of(),
+                projectMemoryService.analysisContext(project.getId()));
+        task.setInterpretation(analysis.interpretation());
+        task.setClarifications(join(analysis.clarificationQuestions()));
+        task.setAcceptanceCriteria(join(analysis.acceptanceCriteria()));
+        task.setAssumptions(join(analysis.assumptions()));
+        task.setConflicts(join(analysis.conflicts()));
+        task.setImplementationPlan(join(analysis.implementationPlan()));
         task = projectTaskRepository.save(task);
         statusEventRepository.save(new ProjectTaskStatusEvent(task, null, TaskStatus.SUBMITTED, null));
         return toResponse(task);
@@ -60,7 +71,7 @@ public class ProjectTaskService {
         findOwnedProject(accountId, projectId);
         return projectTaskRepository.findAllByProjectIdOrderByCreatedAtDesc(projectId)
                 .stream()
-                .map(ProjectTaskService::toResponse)
+                .map(this::toResponse)
                 .toList();
     }
 
@@ -94,9 +105,17 @@ public class ProjectTaskService {
                 .map(String::strip)
                 .map(answer -> answer.replaceAll("\\s+", " "))
                 .toList();
+        TaskAnalysis analysis = taskInterpreter.analyze(
+                project,
+                task.getDescription(),
+                answers,
+                projectMemoryService.analysisContext(project.getId()));
         task.setClarificationAnswers(join(answers));
-        task.setInterpretation(taskInterpreter.interpretation(project, task.getDescription(), answers));
-        task.setImplementationPlan(join(taskInterpreter.implementationPlan(task.getDescription(), answers)));
+        task.setInterpretation(analysis.interpretation());
+        task.setAcceptanceCriteria(join(analysis.acceptanceCriteria()));
+        task.setAssumptions(join(analysis.assumptions()));
+        task.setConflicts(join(analysis.conflicts()));
+        task.setImplementationPlan(join(analysis.implementationPlan()));
         return toResponse(projectTaskRepository.save(task));
     }
 
@@ -207,7 +226,8 @@ public class ProjectTaskService {
         statusEventRepository.save(new ProjectTaskStatusEvent(task, fromStatus, toStatus, reason));
     }
 
-    private static ProjectTaskResponse toResponse(ProjectTask task) {
+    private ProjectTaskResponse toResponse(ProjectTask task) {
+        List<String> implementationPlan = split(task.getImplementationPlan());
         return new ProjectTaskResponse(
                 task.getId(),
                 task.getDescription(),
@@ -215,7 +235,11 @@ public class ProjectTaskService {
                 task.getInterpretation(),
                 split(task.getClarifications()),
                 split(task.getClarificationAnswers()),
-                split(task.getImplementationPlan()),
+                split(task.getAcceptanceCriteria()),
+                split(task.getAssumptions()),
+                split(task.getConflicts()),
+                implementationPlan,
+                taskInterpreter.implementationTasks(implementationPlan),
                 task.getReviewReason(),
                 task.getReviewedAt(),
                 task.getCreatedAt());

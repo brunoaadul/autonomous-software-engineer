@@ -4,6 +4,7 @@ import com.ase.api.CodebaseInspectionResponse;
 import com.ase.api.RepositoryImportRequest;
 import com.ase.domain.Project;
 import com.ase.infrastructure.ProjectRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,9 +32,13 @@ import java.util.concurrent.TimeUnit;
 public class CodebaseInspectionService {
 
     private final ProjectRepository projectRepository;
+    private final Path workspaceRoot;
 
-    public CodebaseInspectionService(ProjectRepository projectRepository) {
+    public CodebaseInspectionService(
+            ProjectRepository projectRepository,
+            @Value("${app.workspaces.root:${java.io.tmpdir}/ase-workspaces}") String workspaceRoot) {
         this.projectRepository = projectRepository;
+        this.workspaceRoot = Path.of(workspaceRoot).toAbsolutePath().normalize();
     }
 
     @Transactional(readOnly = true)
@@ -51,9 +56,11 @@ public class CodebaseInspectionService {
         String repositoryUrl = request.repositoryUrl().trim();
         validateRepositoryUrl(repositoryUrl);
 
-        Path cloneDirectory;
+        Path cloneDirectory = workspaceRoot.resolve(projectId.toString()).normalize();
         try {
-            cloneDirectory = Files.createTempDirectory("ase-repository-");
+            Files.createDirectories(workspaceRoot);
+            deleteRecursively(cloneDirectory);
+            Files.createDirectories(cloneDirectory);
         } catch (IOException exception) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
@@ -78,8 +85,6 @@ public class CodebaseInspectionService {
             throw new ResponseStatusException(
                     HttpStatus.GATEWAY_TIMEOUT,
                     "Repository import was interrupted.");
-        } finally {
-            deleteRecursively(cloneDirectory);
         }
     }
 
@@ -172,7 +177,7 @@ public class CodebaseInspectionService {
                 continue;
             }
             fileCount++;
-            String name = path.getFileName().toString().toLower();
+            String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
             if (name.endsWith(".java")) add(languages, "Java"); 
             if (name.endsWith(".kt")) add(languages, "Kotlin");
             if (name.endsWith(".py")) add(languages, "Python");
