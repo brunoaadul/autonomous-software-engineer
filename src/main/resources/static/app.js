@@ -385,6 +385,7 @@ async function loadTestRuns(taskId){
       return;
     }
     const running=runs.some(run=>run.status==="QUEUED"||run.status==="RUNNING");
+    let repairsRunning=false;
     $("testRunListStatus").textContent=`${runs.length} test run${runs.length===1?"":"s"} recorded`;
     for(const run of runs){
       const article=document.createElement("article");
@@ -407,6 +408,60 @@ async function loadTestRuns(taskId){
       output.textContent=run.output||"Waiting for test output…";
       output.style.whiteSpace="pre-wrap";
       article.append(output);
+      let repairs=[];
+      let repairHistoryLoaded=true;
+      try{
+        const repairHistory=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/test-runs/${encodeURIComponent(run.id)}/repairs`);
+        if(!Array.isArray(repairHistory))throw{message:"The service returned invalid repair history."};
+        repairs=repairHistory;
+      }catch(error){
+        repairHistoryLoaded=false;
+        const repairError=document.createElement("p");
+        repairError.className="form-error";
+        repairError.textContent=error.message||"Repair history could not be loaded.";
+        article.append(repairError);
+      }
+      if(Array.isArray(repairs)){
+        for(const repair of repairs){
+          const repairStatus=document.createElement("p");
+          repairStatus.className="task-status";
+          repairStatus.textContent=`Repair attempt: ${repair.status}`;
+          article.append(repairStatus);
+          if(repair.diagnosis){
+            const diagnosis=document.createElement("p");
+            diagnosis.textContent=repair.diagnosis;
+            article.append(diagnosis);
+          }
+          if(repair.fixSummary){
+            const summary=document.createElement("p");
+            summary.textContent=`Proposed fix: ${repair.fixSummary}`;
+            article.append(summary);
+          }
+          if(Array.isArray(repair.changedFiles)&&repair.changedFiles.length){
+            const changed=document.createElement("p");
+            changed.textContent=`Files changed: ${repair.changedFiles.join(", ")}`;
+            article.append(changed);
+          }
+          if(repair.verificationOutput){
+            const verification=document.createElement("pre");
+            verification.textContent=repair.verificationOutput;
+            verification.style.whiteSpace="pre-wrap";
+            article.append(verification);
+          }
+          if(["QUEUED","ANALYZING","VERIFYING","APPLYING"].includes(repair.status)){
+            repairsRunning=true;
+          }
+        }
+      }
+      if(repairHistoryLoaded&&(run.status==="FAILED"||run.status==="ERROR")
+          &&!repairs.some(repair=>["QUEUED","ANALYZING","VERIFYING","APPLYING","APPLIED"].includes(repair.status))){
+        const repairButton=document.createElement("button");
+        repairButton.type="button";
+        repairButton.className="text-button";
+        repairButton.textContent="Diagnose and try a verified repair";
+        repairButton.dataset.testRepairRunId=run.id;
+        article.append(repairButton);
+      }
       if(run.status==="QUEUED"||run.status==="RUNNING"){
         const button=document.createElement("button");
         button.type="button";
@@ -417,7 +472,7 @@ async function loadTestRuns(taskId){
       }
       container.append(article);
     }
-    if(running)testRunPoll=setTimeout(()=>loadTestRuns(taskId),1500);
+    if(running||repairsRunning)testRunPoll=setTimeout(()=>loadTestRuns(taskId),1500);
   }catch(error){
     $("testRunListStatus").textContent=error.message||"Test history could not be loaded.";
   }
@@ -725,9 +780,23 @@ $("testRunForm").addEventListener("submit",async event=>{
   }
 });
 $("testRunItems").addEventListener("click",async event=>{
+  const taskId=$("commandTask").value;
+  const repairButton=event.target.closest("button[data-test-repair-run-id]");
+  if(repairButton){
+    repairButton.disabled=true;
+    try{
+      await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/test-runs/${encodeURIComponent(repairButton.dataset.testRepairRunId)}/repairs`,{
+        method:"POST"
+      });
+      await loadTestRuns(taskId);
+    }catch(error){
+      $("testRunListStatus").textContent=error.message||"A repair attempt could not be started.";
+      repairButton.disabled=false;
+    }
+    return;
+  }
   const button=event.target.closest("button[data-test-run-id]");
   if(!button)return;
-  const taskId=$("commandTask").value;
   button.disabled=true;
   try{
     await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/test-runs/${encodeURIComponent(button.dataset.testRunId)}/cancel`,{

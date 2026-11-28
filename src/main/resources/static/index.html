@@ -282,7 +282,7 @@
                 <h3 id="testRunTitle">Test execution</h3>
                 <span class="availability">DOCKER ISOLATED</span>
               </div>
-              <p class="empty-copy">Run the selected project's tests in a disposable, network-disabled Docker container. The source workspace is copied for the run, so test changes do not modify the imported project.</p>
+              <p class="empty-copy">Run the selected project's tests in a disposable, network-disabled Docker container. Failed runs can request a local-model repair; changes are applied only after a passing isolated rerun.</p>
               <form id="testRunForm">
                 <div class="field">
                   <label for="testFramework">Test framework</label>
