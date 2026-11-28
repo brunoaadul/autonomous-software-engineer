@@ -49,10 +49,11 @@ The production-minded web console is served from the Spring origin at
 
 The UI distinguishes API health from product readiness. It supports creating
 and listing projects and submitting requests for review after payment-method
-setup. Request planning and project memory are available through the API; the
-product does not execute generated code. Stripe Checkout setup does not charge
-or hold funds and does not enable recurring billing. The default setup return
-URLs point back to `http://localhost:8080/`; override
+setup. Request planning and project memory are available through the API. The
+product does not generate or autonomously execute code; approved tasks can run
+project tests through the isolated test-run feature described below. Stripe
+Checkout setup does not charge or hold funds and does not enable recurring
+billing. The default setup return URLs point back to `http://localhost:8080/`; override
 `BILLING_SUCCESS_URL` and `BILLING_CANCEL_URL` when deploying behind a different
 public origin.
 
@@ -185,6 +186,42 @@ allows only known build/read operations, rejects shell metacharacters, removes
 credential-like environment variables, restricts execution to the project
 workspace, applies a one-to-five-minute timeout, truncates large output, and
 persists command status, exit code, stdout, stderr, and timestamps.
+
+## Project test execution
+
+Approved or active tasks can run project tests with these task-scoped endpoints:
+
+- `POST /api/v1/projects/{projectId}/tasks/{taskId}/test-runs`
+- `GET /api/v1/projects/{projectId}/tasks/{taskId}/test-runs`
+- `GET /api/v1/projects/{projectId}/tasks/{taskId}/test-runs/{runId}`
+- `PUT /api/v1/projects/{projectId}/tasks/{taskId}/test-runs/{runId}/cancel`
+
+The start request accepts `framework` (`MAVEN`, `GRADLE`, or `NPM`),
+`workingDirectory` (relative to the project root, default `.`), and
+`timeoutSeconds` (1–300). Tests run in Docker with no network, a read-only
+container filesystem, dropped Linux capabilities, and CPU, memory, and process
+limits. The runner uses fixed test commands and pre-pulled images; configure a
+working Docker engine and pull the default images before use:
+
+```shell
+docker pull maven:3.9.11-eclipse-temurin-25
+docker pull gradle:9.2.1-jdk25
+docker pull node:24.11.1-bookworm
+```
+
+The Docker executable and image tags can be overridden with `DOCKER_EXECUTABLE`,
+`MAVEN_TEST_IMAGE`, `GRADLE_TEST_IMAGE`, and `NPM_TEST_IMAGE`. The cache paths
+and disposable workspace root can be set with `MAVEN_TEST_CACHE`,
+`GRADLE_TEST_CACHE`, and `ASE_TEST_SANDBOX_ROOT`.
+
+Maven and Gradle use the configured local dependency caches in offline mode;
+npm requires its dependencies to be present in the project workspace. Each run
+uses a disposable workspace copy that excludes Git metadata and common
+credential files. The API persists the run status, bounded process output,
+timestamps, and counts from supported `TEST-*.xml` reports. npm runs without
+such a report still include their process output, but report counts are
+unavailable. The runner does not generate tests, diagnose failures, or modify
+project files.
 
 ## Payment-method setup
 
