@@ -10,8 +10,8 @@ current application source, tests, and static console.
 | Status | Count |
 |---|---:|
 | Implemented end to end | 3 |
-| Partially implemented | 8 |
-| Not implemented | 15 |
+| Partially implemented | 9 |
+| Not implemented | 14 |
 | Not fully implemented (partial + absent) | 23 of 26 |
 
 “Implemented” means the capability exists at the level described by the
@@ -26,7 +26,7 @@ bearer sessions, Stripe payment-method setup and access gating, project
 creation/listing, persistent project memory, repository structure inspection,
 task intake and interpretation, clarification and plan review, task
 status/history, project progress summaries, allowlisted terminal commands, and
-Docker-isolated project test execution.
+Docker-isolated project test execution with verified test-driven repairs.
 
 The principal implementation evidence is in
 [`AuthService`](./src/main/java/com/ase/application/AuthService.java),
@@ -48,10 +48,10 @@ and [`ProjectProgressService`](./src/main/java/com/ase/application/ProjectProgre
 | Natural-language task interpretation | Partial | [`TaskInterpreter`](./src/main/java/com/ase/application/TaskInterpreter.java) supports deterministic offline analysis and optional local Ollama analysis for interpretation, clarification questions, and a proposed plan; comprehensive requirement analysis is not implemented. |
 | Codebase inspection | Partial | [`CodebaseInspectionService`](./src/main/java/com/ase/application/CodebaseInspectionService.java) shallow-clones a public HTTPS repository and detects languages, build markers, file counts, and directories. It does not analyze relationships, APIs, schemas, behavior, or technical debt. |
 | Task planning | Partial | [`ProjectTaskService`](./src/main/java/com/ase/application/ProjectTaskService.java) returns proposed plan steps, dependency IDs, and heuristic priorities. It does not persist per-step lifecycle or produce a full development roadmap with estimates. |
-| File creation and modification | Partial | Owner-scoped project workspaces now support read, create, modify, delete, proposed/apply/reject workflows, and change history. Repository imports remain read/inspection focused, and task execution does not yet generate file changes automatically. |
+| File creation and modification | Partial | Owner-scoped project workspaces support read, create, modify, delete, proposed/apply/reject workflows, and change history. Test-driven repairs can apply verified production-source changes; autonomous implementation of general task plans remains absent. |
 | Terminal command execution | Implemented | [`ProjectCommandController`](./src/main/java/com/ase/api/ProjectCommandController.java) and [`ProjectCommandService`](./src/main/java/com/ase/application/ProjectCommandService.java) provide task-linked allowlisted execution, workspace isolation, timeouts, cancellation, persisted output, and command history. Shell syntax and unapproved executables are rejected. |
-| Test execution | Partial | [`ProjectTestController`](./src/main/java/com/ase/api/ProjectTestController.java) and [`ProjectTestService`](./src/main/java/com/ase/application/ProjectTestService.java) run Maven, Gradle, or npm tests in constrained Docker containers and persist status, output, and supported XML report counts. Test generation, failure analysis, automatic correction, and reruns are not implemented. |
-| Error analysis and correction | Not implemented | No implementation or repair loop for user project failures. |
+| Test execution | Partial | [`ProjectTestController`](./src/main/java/com/ase/api/ProjectTestController.java) and [`ProjectTestService`](./src/main/java/com/ase/application/ProjectTestService.java) run Maven, Gradle, or npm tests in constrained Docker containers and persist status, output, and supported XML report counts. Test generation and broad acceptance-criteria verification are not implemented. |
+| Error analysis and correction | Partial | [`ProjectTestRepairService`](./src/main/java/com/ase/application/ProjectTestRepairService.java) diagnoses failed test output, requests bounded source-only fixes from the configured local model, verifies candidates in an isolated container, and applies only passing changes with file history. General runtime-log analysis, non-test debugging, and multi-attempt autonomous repair are not implemented. |
 | Git integration | Partial | Read-only shallow clone and revision inspection exist; branch, commit, push, merge, and pull-request workflows do not. |
 | Execution history | Partial | [`ProjectTaskStatusEvent`](./src/main/java/com/ase/domain/ProjectTaskStatusEvent.java) records workflow status changes, not agent actions, tool calls, file changes, or execution results. |
 

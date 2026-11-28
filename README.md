@@ -167,8 +167,9 @@ project. Account owners can:
 
 Workspace operations are project-owner scoped and reject absolute paths,
 parent traversal, and `.git` internals. File changes are recorded in
-PostgreSQL. This feature does not yet generate or autonomously apply source
-code as part of the engineering task lifecycle.
+PostgreSQL. The application does not implement general engineering requests
+autonomously; test-driven fixes that pass isolated verification are the
+exception described below.
 
 ## Terminal command execution
 
@@ -220,8 +221,30 @@ uses a disposable workspace copy that excludes Git metadata and common
 credential files. The API persists the run status, bounded process output,
 timestamps, and counts from supported `TEST-*.xml` reports. npm runs without
 such a report still include their process output, but report counts are
-unavailable. The runner does not generate tests, diagnose failures, or modify
-project files.
+unavailable. The runner does not generate tests.
+
+### Test failure diagnosis and repair
+
+Failed or errored test runs can start a repair attempt with:
+
+- `POST /api/v1/projects/{projectId}/tasks/{taskId}/test-runs/{runId}/repairs`
+- `GET /api/v1/projects/{projectId}/tasks/{taskId}/test-runs/{runId}/repairs`
+
+Configure `AI_PROVIDER=ollama` to enable repair generation. The application
+sends bounded test output and selected source files only to the configured
+loopback Ollama service. In offline mode, it records a deterministic failure
+summary and reports that automatic repair is unavailable; it does not invent a
+fix.
+
+Generated changes are restricted to source files under `src/` (not tests,
+dependency manifests, or configuration), capped in size, and tested in a
+separate Docker copy with the same network and resource restrictions. A change
+is written to the project workspace only if the isolated rerun exits
+successfully and the original source has not changed since verification.
+Applied changes are recorded in project file history. Failed verification
+leaves the project unchanged; repair status, diagnosis, attempted fix summary,
+and verification output are retained. Identical unsuccessful fixes are not
+retried automatically, and unresolved cases are surfaced for human review.
 
 ## Payment-method setup
 
