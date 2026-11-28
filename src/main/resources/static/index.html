@@ -277,6 +277,38 @@
               <p class="project-list-status" id="commandListStatus" aria-live="polite">Select an active task to view command history.</p>
               <div class="project-items" id="commandItems"></div>
             </section>
+            <section class="task-intake" id="testRunSection" hidden aria-labelledby="testRunTitle">
+              <div class="project-list-heading">
+                <h3 id="testRunTitle">Test execution</h3>
+                <span class="availability">DOCKER ISOLATED</span>
+              </div>
+              <p class="empty-copy">Run the selected project's tests in a disposable, network-disabled Docker container. The source workspace is copied for the run, so test changes do not modify the imported project.</p>
+              <form id="testRunForm">
+                <div class="field">
+                  <label for="testFramework">Test framework</label>
+                  <select id="testFramework" name="framework" required>
+                    <option value="MAVEN">Maven</option>
+                    <option value="GRADLE">Gradle</option>
+                    <option value="NPM">npm</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="testWorkingDirectory">Build file directory (optional)</label>
+                  <input id="testWorkingDirectory" name="workingDirectory" type="text" maxlength="1024" placeholder="Leave blank for repository root">
+                </div>
+                <div class="field">
+                  <label for="testTimeout">Timeout in seconds</label>
+                  <input id="testTimeout" name="timeoutSeconds" type="number" min="1" max="300" value="180" required>
+                </div>
+                <p class="form-error" id="testRunError" role="alert" aria-live="assertive" hidden></p>
+                <button class="button primary project-submit" id="testRunSubmit" type="submit">
+                  <span>Run tests</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </form>
+              <p class="project-list-status" id="testRunListStatus" aria-live="polite">Select an active task to view test reports.</p>
+              <div class="project-items" id="testRunItems"></div>
+            </section>
           </article>
 
           <aside class="readiness-card" aria-labelledby="readinessTitle">

@@ -1,6 +1,7 @@
 "use strict";
 const TOKEN_KEY="ase.accessToken";
 const state={token:sessionStorage.getItem(TOKEN_KEY),account:null,selectedProjectId:null};
+let testRunPoll=null;
 const $=(id)=>document.getElementById(id);
 function setHidden(element,hidden){element.hidden=hidden}
 function parseApiError(payload,status){
@@ -83,6 +84,8 @@ function renderProjects(projects){
     $("projectListStatus").textContent="No projects yet. Create one above to get started.";
     $("taskIntake").hidden=true;
     $("codebaseSection").hidden=true;
+    $("commandSection").hidden=true;
+    $("testRunSection").hidden=true;
     $("taskItems").replaceChildren();
     $("taskListStatus").textContent="Create a project before submitting a request.";
     $("projectProgress").hidden=true;
@@ -137,6 +140,8 @@ function renderTasks(tasks){
   }
   if(tasks.length===0){
     $("taskListStatus").textContent="No requests submitted for this project.";
+    $("commandSection").hidden=true;
+    $("testRunSection").hidden=true;
     return;
   }
   const completedCount=tasks.filter(task=>task.status==="COMPLETED").length;
@@ -152,7 +157,12 @@ function renderTasks(tasks){
     }
   }
   $("commandSection").hidden=runnableTasks.length===0;
-  if(runnableTasks.length>0)loadCommandExecutions(runnableTasks[0].id);
+  if(runnableTasks.length>0){
+    loadCommandExecutions(runnableTasks[0].id);
+    loadTestRuns(runnableTasks[0].id);
+  }else{
+    $("testRunSection").hidden=true;
+  }
   for(const task of tasks){
     const article=document.createElement("article");
     article.className="project-item";
@@ -359,6 +369,57 @@ async function loadCommandExecutions(taskId){
     }
   }catch(error){
     $("commandListStatus").textContent=error.message||"Command history could not be loaded.";
+  }
+}
+async function loadTestRuns(taskId){
+  if(!state.selectedProjectId||!taskId)return;
+  if(testRunPoll){clearTimeout(testRunPoll);testRunPoll=null}
+  $("testRunSection").hidden=false;
+  $("testRunListStatus").textContent="Loading test history…";
+  try{
+    const runs=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/test-runs`);
+    const container=$("testRunItems");
+    container.replaceChildren();
+    if(!Array.isArray(runs)||runs.length===0){
+      $("testRunListStatus").textContent="No test runs for this task.";
+      return;
+    }
+    const running=runs.some(run=>run.status==="QUEUED"||run.status==="RUNNING");
+    $("testRunListStatus").textContent=`${runs.length} test run${runs.length===1?"":"s"} recorded`;
+    for(const run of runs){
+      const article=document.createElement("article");
+      article.className="project-item";
+      const heading=document.createElement("div");
+      heading.className="project-item-heading";
+      const status=document.createElement("span");
+      status.className="task-status";
+      status.textContent=run.status;
+      const framework=document.createElement("time");
+      framework.textContent=`${run.framework} · exit ${run.exitCode??"pending"}`;
+      heading.append(status,framework);
+      article.append(heading);
+      if(run.testCount!==null&&run.testCount!==undefined){
+        const summary=document.createElement("p");
+        summary.textContent=`${run.testCount} tests · ${run.failureCount} failures · ${run.errorCount} errors · ${run.skippedCount} skipped`;
+        article.append(summary);
+      }
+      const output=document.createElement("pre");
+      output.textContent=run.output||"Waiting for test output…";
+      output.style.whiteSpace="pre-wrap";
+      article.append(output);
+      if(run.status==="QUEUED"||run.status==="RUNNING"){
+        const button=document.createElement("button");
+        button.type="button";
+        button.className="text-button";
+        button.textContent="Cancel run";
+        button.dataset.testRunId=run.id;
+        article.append(button);
+      }
+      container.append(article);
+    }
+    if(running)testRunPoll=setTimeout(()=>loadTestRuns(taskId),1500);
+  }catch(error){
+    $("testRunListStatus").textContent=error.message||"Test history could not be loaded.";
   }
 }
 async function loadProjectTasks(){
@@ -632,6 +693,51 @@ $("taskForm").addEventListener("submit",async event=>{
 });
 $("commandTask").addEventListener("change",event=>{
   loadCommandExecutions(event.currentTarget.value);
+  loadTestRuns(event.currentTarget.value);
+});
+$("testRunForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,button=$("testRunSubmit"),error=$("testRunError");
+  error.hidden=true;
+  if(!form.reportValidity())return;
+  const taskId=$("commandTask").value;
+  if(!taskId||!state.selectedProjectId){
+    error.textContent="Choose an approved or active task.";
+    error.hidden=false;
+    return;
+  }
+  button.disabled=true;button.querySelector("span").textContent="Starting tests…";
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/test-runs`,{
+      method:"POST",
+      body:JSON.stringify({
+        framework:$("testFramework").value,
+        workingDirectory:$("testWorkingDirectory").value,
+        timeoutSeconds:Number($("testTimeout").value)
+      })
+    });
+    await loadTestRuns(taskId);
+  }catch(requestError){
+    error.textContent=requestError.message||"Tests could not be started.";
+    error.hidden=false;
+  }finally{
+    button.disabled=false;button.querySelector("span").textContent="Run tests";
+  }
+});
+$("testRunItems").addEventListener("click",async event=>{
+  const button=event.target.closest("button[data-test-run-id]");
+  if(!button)return;
+  const taskId=$("commandTask").value;
+  button.disabled=true;
+  try{
+    await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/tasks/${encodeURIComponent(taskId)}/test-runs/${encodeURIComponent(button.dataset.testRunId)}/cancel`,{
+      method:"PUT"
+    });
+    await loadTestRuns(taskId);
+  }catch(requestError){
+    $("testRunError").textContent=requestError.message||"Test run could not be cancelled.";
+    $("testRunError").hidden=false;
+  }
 });
 $("commandForm").addEventListener("submit",async event=>{
   event.preventDefault();
