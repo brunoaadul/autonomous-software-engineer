@@ -31,7 +31,9 @@ public class FeatureAccessFilter extends OncePerRequestFilter {
         if (authentication != null
                 && authentication.isAuthenticated()
                 && authentication.getPrincipal() instanceof AuthPrincipal principal
-                && !principal.paymentMethodSaved()) {
+                && !principal.admin()
+                && !principal.paymentMethodSaved()
+                && !principal.trialActive()) {
             response.setStatus(HttpServletResponse.SC_PAYMENT_REQUIRED);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             objectMapper.writeValue(response.getWriter(), Map.of(

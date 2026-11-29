@@ -16,19 +16,29 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.Set;
+import java.util.Locale;
+import java.util.Arrays;
 
 @Service
 public class SessionService {
 
     private final ApiSessionRepository sessionRepository;
     private final Duration sessionTtl;
+    private final Set<String> adminEmails;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public SessionService(
             ApiSessionRepository sessionRepository,
-            @Value("${app.auth.session-ttl}") Duration sessionTtl) {
+            @Value("${app.auth.session-ttl}") Duration sessionTtl,
+            @Value("${app.admin.emails:}") String adminEmails) {
         this.sessionRepository = sessionRepository;
         this.sessionTtl = sessionTtl;
+        this.adminEmails = Arrays.stream(adminEmails.split(","))
+                .map(String::strip)
+                .filter(email -> !email.isEmpty())
+                .map(email -> email.toLowerCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     @Transactional
@@ -46,12 +56,19 @@ public class SessionService {
         return sessionRepository.findByTokenHashAndExpiresAtAfter(hashToken(token), Instant.now())
                 .map(session -> {
                     Account account = session.getAccount();
+                    if (!account.isEnabled()) {
+                        return null;
+                    }
                     return new AuthPrincipal(
                             account.getId(),
                             account.getEmail(),
                             account.hasSavedPaymentMethod(),
+                            account.isTrialActive(),
+                            account.getTrialEndsAt(),
+                            adminEmails.contains(account.getEmail().toLowerCase(Locale.ROOT)),
                             session.getTokenHash());
-                });
+                })
+                .filter(java.util.Objects::nonNull);
     }
 
     @Transactional

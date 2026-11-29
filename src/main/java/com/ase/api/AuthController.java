@@ -41,7 +41,10 @@ public class AuthController {
         return new AccountResponse(
                 principal.accountId(),
                 principal.email(),
-                principal.paymentMethodSaved());
+                principal.paymentMethodSaved(),
+                principal.trialActive(),
+                principal.trialEndsAt(),
+                principal.admin());
     }
 
     @PostMapping("/logout")

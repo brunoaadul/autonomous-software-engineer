@@ -65,12 +65,13 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/auth/me")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.paymentMethodSaved").value(false));
+                .andExpect(jsonPath("$.paymentMethodSaved").value(false))
+                .andExpect(jsonPath("$.trialActive").value(true))
+                .andExpect(jsonPath("$.trialEndsAt").exists());
 
         mockMvc.perform(get("/api/v1/projects")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isPaymentRequired())
-                .andExpect(jsonPath("$.error").value("PAYMENT_METHOD_REQUIRED"));
+                .andExpect(status().isOk());
     }
 
     @Test

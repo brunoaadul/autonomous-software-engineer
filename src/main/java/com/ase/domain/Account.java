@@ -6,6 +6,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 @Entity
@@ -26,6 +27,9 @@ public class Account {
 
     @Column(name = "stripe_payment_method_id")
     private String stripePaymentMethodId;
+
+    @Column(nullable = false)
+    private boolean enabled = true;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -64,8 +68,24 @@ public class Account {
         return createdAt;
     }
 
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
     public boolean hasSavedPaymentMethod() {
         return stripePaymentMethodId != null;
+    }
+
+    public Instant getTrialEndsAt() {
+        return createdAt.plus(30, ChronoUnit.DAYS);
+    }
+
+    public boolean isTrialActive() {
+        return Instant.now().isBefore(getTrialEndsAt());
     }
 
     public void savePaymentMethod(String customerId, String paymentMethodId) {
