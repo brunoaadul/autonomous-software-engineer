@@ -37,8 +37,8 @@ public class TaskInterpreter {
             ObjectProvider<ModelProvider> modelProvider,
             ObjectMapper objectMapper,
             @Value("${app.ai.provider:offline}") String providerName) {
-        if (!providerName.equals("offline") && !providerName.equals("ollama")) {
-            throw new IllegalArgumentException("app.ai.provider must be 'offline' or 'ollama'.");
+        if (!providerName.equals("offline") && !providerName.equals("ollama") && !providerName.equals("admin")) {
+            throw new IllegalArgumentException("app.ai.provider must be 'offline', 'ollama', or 'admin'.");
         }
         this.modelProvider = modelProvider;
         this.objectMapper = objectMapper;
@@ -66,7 +66,7 @@ public class TaskInterpreter {
         if (provider == null) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "The configured local model provider is unavailable.");
+                    "The configured model provider is unavailable.");
         }
 
         String userPrompt;
