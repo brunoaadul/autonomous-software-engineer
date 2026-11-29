@@ -131,6 +131,17 @@ class ProjectTestControllerTest {
                         .header("Authorization", "Bearer " + account.token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
+        mockMvc.perform(get(
+                        "/api/v1/projects/{projectId}/tasks/{taskId}/execution-history",
+                        projectId,
+                        taskId)
+                        .header("Authorization", "Bearer " + account.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[0].eventType").value("TEST_RUN"))
+                .andExpect(jsonPath("$[0].status").value("FAILED"))
+                .andExpect(jsonPath("$[1].eventType").value("TEST_RUN"))
+                .andExpect(jsonPath("$[1].status").value("QUEUED"));
     }
 
     @Test
@@ -249,6 +260,77 @@ class ProjectTestControllerTest {
         assertEquals(verifiedSource, Files.readString(sourceFile));
     }
 
+    @Test
+    void implementsAnApprovedTaskOnlyAfterMappedAcceptanceTestsPassInTheSandbox() throws Exception {
+        RegisteredAccount account = register("engineering-run");
+        enablePaymentMethod(account.accountId());
+        UUID projectId = createProject(account);
+        UUID taskId = submitApprovedTask(account, projectId);
+
+        Path projectWorkspace = Path.of(workspaceRoot).resolve(projectId.toString());
+        createdWorkspaces.add(projectWorkspace);
+        Files.createDirectories(projectWorkspace.resolve("src/main/java/example"));
+        Files.createDirectories(projectWorkspace.resolve("src/test/java/example"));
+        Files.writeString(projectWorkspace.resolve("pom.xml"), "<project/>");
+        Files.writeString(projectWorkspace.resolve("src/main/java/example/Feature.java"),
+                "package example; public class Feature { public String value() { return \"old\"; } }");
+
+        String testSource = """
+                package example;
+                class FeatureTest {
+                    void testCriterionOne() {}
+                    void testCriterionTwo() {}
+                    void testCriterionThree() {}
+                }
+                """;
+        String plan = """
+                {
+                  "summary":"Implemented the requested feature with acceptance tests.",
+                  "changes":[
+                    {"path":"src/main/java/example/Feature.java","content":"package example; public class Feature { public String value() { return \\"new\\"; } }"},
+                    {"path":"src/test/java/example/FeatureTest.java","content":%s}
+                  ],
+                  "acceptanceTests":[
+                    {"criterionIndex":1,"testNames":["testCriterionOne"]},
+                    {"criterionIndex":2,"testNames":["testCriterionTwo"]},
+                    {"criterionIndex":3,"testNames":["testCriterionThree"]}
+                  ]
+                }
+                """.formatted(objectMapper.writeValueAsString(testSource));
+        when(modelProvider.generate(anyString(), anyString())).thenReturn(plan);
+        when(containerTestRunner.execute(any(), any(), anyString(), any(), anyInt()))
+                .thenAnswer(invocation -> {
+                    Path sandbox = invocation.getArgument(1);
+                    Path report = sandbox.resolve("target/surefire-reports/TEST-FeatureTest.xml");
+                    Files.createDirectories(report.getParent());
+                    Files.writeString(report, """
+                            <testsuite tests="3" failures="0" errors="0" skipped="0">
+                              <testcase name="testCriterionOne"/>
+                              <testcase name="testCriterionTwo"/>
+                              <testcase name="testCriterionThree"/>
+                            </testsuite>
+                            """);
+                    return new ContainerTestRunner.TestProcessResult(0, "Tests passed.", false);
+                });
+
+        MvcResult started = mockMvc.perform(post(
+                        "/api/v1/projects/{projectId}/tasks/{taskId}/implementation-runs",
+                        projectId,
+                        taskId)
+                        .header("Authorization", "Bearer " + account.token()))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("QUEUED"))
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(started.getResponse().getContentAsString())
+                .get("id").asText());
+        JsonNode completed = waitForEngineeringRun(account.token(), projectId, taskId, runId);
+
+        assertEquals("SUCCEEDED", completed.get("status").asText());
+        assertEquals("package example; public class Feature { public String value() { return \"new\"; } }",
+                Files.readString(projectWorkspace.resolve("src/main/java/example/Feature.java")));
+        assertEquals(testSource, Files.readString(projectWorkspace.resolve("src/test/java/example/FeatureTest.java")));
+    }
+
     private JsonNode waitForCompletion(String token, UUID projectId, UUID taskId, UUID runId) throws Exception {
         long deadline = System.currentTimeMillis() + 5000;
         JsonNode response = null;
@@ -267,6 +349,29 @@ class ProjectTestControllerTest {
             Thread.sleep(20);
         }
         throw new AssertionError("Test execution did not complete before timeout: " + response);
+    }
+
+    private JsonNode waitForEngineeringRun(String token, UUID projectId, UUID taskId, UUID runId)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + 10000;
+        JsonNode response = null;
+        while (System.currentTimeMillis() < deadline) {
+            MvcResult result = mockMvc.perform(get(
+                            "/api/v1/projects/{projectId}/tasks/{taskId}/engineering-runs/{runId}",
+                            projectId,
+                            taskId,
+                            runId)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            response = objectMapper.readTree(result.getResponse().getContentAsString());
+            if (!response.get("status").asText().equals("QUEUED")
+                    && !response.get("status").asText().equals("RUNNING")) {
+                return response;
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Engineering run did not complete before timeout: " + response);
     }
 
     private UUID runFailingTest(RegisteredAccount account, UUID projectId, UUID taskId) throws Exception {

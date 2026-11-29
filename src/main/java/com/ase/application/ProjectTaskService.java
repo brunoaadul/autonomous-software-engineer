@@ -3,16 +3,24 @@ package com.ase.application;
 import com.ase.api.ProjectTaskResponse;
 import com.ase.api.AnswerProjectTaskClarificationsRequest;
 import com.ase.api.ProjectTaskStatusEventResponse;
+import com.ase.api.ProjectRoadmapStepResponse;
+import com.ase.api.TaskPriority;
 import com.ase.api.ReviewDecision;
 import com.ase.api.ReviewProjectTaskRequest;
 import com.ase.api.SubmitProjectTaskRequest;
 import com.ase.api.TaskStatusAction;
+import com.ase.api.ImplementationTaskResponse;
+import com.ase.api.UpdateProjectRoadmapStepRequest;
 import com.ase.api.UpdateProjectTaskStatusRequest;
 import com.ase.domain.Project;
+import com.ase.domain.ProjectRoadmapStep;
+import com.ase.domain.ProjectRoadmapPriority;
+import com.ase.domain.ProjectRoadmapStepStatus;
 import com.ase.domain.ProjectTask;
 import com.ase.domain.ProjectTaskStatusEvent;
 import com.ase.domain.TaskStatus;
 import com.ase.infrastructure.ProjectRepository;
+import com.ase.infrastructure.ProjectRoadmapStepRepository;
 import com.ase.infrastructure.ProjectTaskRepository;
 import com.ase.infrastructure.ProjectTaskStatusEventRepository;
 import org.springframework.http.HttpStatus;
@@ -28,19 +36,25 @@ public class ProjectTaskService {
 
     private final ProjectRepository projectRepository;
     private final ProjectTaskRepository projectTaskRepository;
+    private final ProjectRoadmapStepRepository roadmapStepRepository;
     private final ProjectTaskStatusEventRepository statusEventRepository;
+    private final ProjectExecutionHistoryService historyService;
     private final TaskInterpreter taskInterpreter;
     private final ProjectMemoryService projectMemoryService;
 
     public ProjectTaskService(
             ProjectRepository projectRepository,
             ProjectTaskRepository projectTaskRepository,
+            ProjectRoadmapStepRepository roadmapStepRepository,
             ProjectTaskStatusEventRepository statusEventRepository,
+            ProjectExecutionHistoryService historyService,
             TaskInterpreter taskInterpreter,
             ProjectMemoryService projectMemoryService) {
         this.projectRepository = projectRepository;
         this.projectTaskRepository = projectTaskRepository;
+        this.roadmapStepRepository = roadmapStepRepository;
         this.statusEventRepository = statusEventRepository;
+        this.historyService = historyService;
         this.taskInterpreter = taskInterpreter;
         this.projectMemoryService = projectMemoryService;
     }
@@ -62,7 +76,16 @@ public class ProjectTaskService {
         task.setConflicts(join(analysis.conflicts()));
         task.setImplementationPlan(join(analysis.implementationPlan()));
         task = projectTaskRepository.save(task);
+        createRoadmap(task, analysis);
         statusEventRepository.save(new ProjectTaskStatusEvent(task, null, TaskStatus.SUBMITTED, null));
+        historyService.record(
+                projectId,
+                task.getId(),
+                "TASK",
+                TaskStatus.SUBMITTED.name(),
+                "Submitted engineering task and generated its initial roadmap.",
+                "project_task",
+                task.getId());
         return toResponse(task);
     }
 
@@ -116,7 +139,16 @@ public class ProjectTaskService {
         task.setAssumptions(join(analysis.assumptions()));
         task.setConflicts(join(analysis.conflicts()));
         task.setImplementationPlan(join(analysis.implementationPlan()));
-        return toResponse(projectTaskRepository.save(task));
+        ProjectTask saved = projectTaskRepository.save(task);
+        historyService.record(
+                projectId,
+                taskId,
+                "CLARIFICATION",
+                "UPDATED",
+                "Saved clarification answers and refreshed the task analysis.",
+                "project_task",
+                taskId);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -153,6 +185,14 @@ public class ProjectTaskService {
         }
         projectTaskRepository.save(task);
         saveStatusEvent(task, TaskStatus.SUBMITTED, task.getStatus(), reason);
+        historyService.record(
+                projectId,
+                taskId,
+                "TASK_REVIEW",
+                task.getStatus().name(),
+                "Task review completed with status " + task.getStatus() + ".",
+                "project_task",
+                taskId);
         return toResponse(task);
     }
 
@@ -186,6 +226,14 @@ public class ProjectTaskService {
         task.transitionTo(nextStatus);
         projectTaskRepository.save(task);
         saveStatusEvent(task, previousStatus, nextStatus, reason);
+        historyService.record(
+                projectId,
+                taskId,
+                "TASK",
+                nextStatus.name(),
+                "Task status changed from " + previousStatus + " to " + nextStatus + ".",
+                "project_task",
+                taskId);
         return toResponse(task);
     }
 
@@ -202,6 +250,120 @@ public class ProjectTaskService {
                         event.getReason(),
                         event.getCreatedAt()))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProjectRoadmapStepResponse> roadmap(UUID accountId, UUID projectId, UUID taskId) {
+        Project project = findOwnedProject(accountId, projectId);
+        ProjectTask task = findOwnedTask(project, taskId);
+        return roadmapStepRepository.findAllByTaskIdOrderBySequenceNumberAsc(task.getId())
+                .stream()
+                .map(this::toRoadmapResponse)
+                .toList();
+    }
+
+    @Transactional
+    public ProjectRoadmapStepResponse updateRoadmapStep(
+            UUID accountId,
+            UUID projectId,
+            UUID taskId,
+            UUID stepId,
+            UpdateProjectRoadmapStepRequest request) {
+        Project project = findOwnedProject(accountId, projectId);
+        ProjectTask task = findOwnedTask(project, taskId);
+        ProjectRoadmapStep step = roadmapStepRepository.findByIdAndTaskId(stepId, task.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Roadmap step not found."));
+        ProjectRoadmapStepStatus nextStatus = request.status();
+        String reason = request.reason() == null ? null : request.reason().trim();
+
+        if ((nextStatus == ProjectRoadmapStepStatus.BLOCKED
+                || nextStatus == ProjectRoadmapStepStatus.FAILED
+                || nextStatus == ProjectRoadmapStepStatus.SKIPPED)
+                && (reason == null || reason.isEmpty())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "A reason is required when blocking, failing, or skipping a roadmap step.");
+        }
+        if (!step.canTransitionTo(nextStatus)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "The requested transition is not valid for the current roadmap step status.");
+        }
+        if (nextStatus == ProjectRoadmapStepStatus.IN_PROGRESS
+                && step.getDependencies().stream()
+                .anyMatch(dependency -> dependency.getStatus() != ProjectRoadmapStepStatus.COMPLETED)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A roadmap step can only start after all dependencies are completed.");
+        }
+        step.transitionTo(nextStatus, reason);
+        ProjectRoadmapStep saved = roadmapStepRepository.save(step);
+        historyService.record(
+                projectId,
+                taskId,
+                "ROADMAP_STEP",
+                nextStatus.name(),
+                "Roadmap step " + step.getSequenceNumber() + " changed to " + nextStatus + ".",
+                "roadmap_step",
+                stepId);
+        return toRoadmapResponse(saved);
+    }
+
+    private void createRoadmap(ProjectTask task, TaskAnalysis analysis) {
+        List<String> plan = analysis.implementationPlan();
+        List<ImplementationTaskResponse> analyzedSteps = taskInterpreter.implementationTasks(plan);
+        List<ProjectRoadmapStep> steps = new java.util.ArrayList<>();
+        for (ImplementationTaskResponse analyzedStep : analyzedSteps) {
+            ProjectRoadmapPriority priority = ProjectRoadmapPriority.valueOf(analyzedStep.priority().name());
+            steps.add(new ProjectRoadmapStep(
+                    task,
+                    analyzedStep.id(),
+                    analyzedStep.description(),
+                    priority,
+                    estimatedHours(priority)));
+        }
+        steps = roadmapStepRepository.saveAll(steps);
+        for (int index = 0; index < analyzedSteps.size(); index++) {
+            ProjectRoadmapStep step = steps.get(index);
+            ImplementationTaskResponse analyzedStep = analyzedSteps.get(index);
+            for (int dependencyId : analyzedStep.dependsOn()) {
+                if (dependencyId < 1 || dependencyId >= analyzedStep.id()) {
+                    throw new IllegalStateException("Task analysis contains an invalid roadmap dependency.");
+                }
+                step.addDependency(steps.get(dependencyId - 1));
+            }
+        }
+        roadmapStepRepository.saveAll(steps);
+    }
+
+    private ProjectRoadmapStepResponse toRoadmapResponse(ProjectRoadmapStep step) {
+        List<ProjectRoadmapStep> dependencies = step.getDependencies().stream()
+                .sorted(java.util.Comparator.comparingInt(ProjectRoadmapStep::getSequenceNumber))
+                .toList();
+        return new ProjectRoadmapStepResponse(
+                step.getId(),
+                step.getTask().getId(),
+                step.getSequenceNumber(),
+                step.getDescription(),
+                TaskPriority.valueOf(step.getPriority().name()),
+                step.getEstimatedHours(),
+                step.getStatus(),
+                dependencies.stream().map(ProjectRoadmapStep::getSequenceNumber).toList(),
+                dependencies.stream().allMatch(
+                        dependency -> dependency.getStatus() == ProjectRoadmapStepStatus.COMPLETED),
+                step.getStatusReason(),
+                step.getCreatedAt(),
+                step.getUpdatedAt(),
+                step.getStartedAt(),
+                step.getCompletedAt());
+    }
+
+    private static int estimatedHours(ProjectRoadmapPriority priority) {
+        return switch (priority) {
+            case HIGH -> 8;
+            case MEDIUM -> 4;
+            case LOW -> 2;
+        };
     }
 
     private Project findOwnedProject(UUID accountId, UUID projectId) {

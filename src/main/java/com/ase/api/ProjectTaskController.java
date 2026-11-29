@@ -89,4 +89,27 @@ public class ProjectTaskController {
             @PathVariable UUID taskId) {
         return projectTaskService.history(principal.accountId(), projectId, taskId);
     }
+
+    @GetMapping("/{taskId}/roadmap")
+    public List<ProjectRoadmapStepResponse> getRoadmap(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID taskId) {
+        return projectTaskService.roadmap(principal.accountId(), projectId, taskId);
+    }
+
+    @PutMapping("/{taskId}/roadmap/{stepId}/status")
+    public ProjectRoadmapStepResponse updateRoadmapStep(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID taskId,
+            @PathVariable UUID stepId,
+            @Valid @RequestBody UpdateProjectRoadmapStepRequest request) {
+        return projectTaskService.updateRoadmapStep(
+                principal.accountId(),
+                projectId,
+                taskId,
+                stepId,
+                request);
+    }
 }

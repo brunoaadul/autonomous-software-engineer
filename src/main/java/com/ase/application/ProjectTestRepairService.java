@@ -77,6 +77,7 @@ public class ProjectTestRepairService {
     private final ProjectTestRepairRepository repairRepository;
     private final ContainerTestRunner containerTestRunner;
     private final ProjectFileService projectFileService;
+    private final ProjectExecutionHistoryService historyService;
     private final ObjectProvider<ModelProvider> modelProvider;
     private final ObjectMapper objectMapper;
     private final Path workspaceRoot;
@@ -90,6 +91,7 @@ public class ProjectTestRepairService {
             ProjectTestRepairRepository repairRepository,
             ContainerTestRunner containerTestRunner,
             ProjectFileService projectFileService,
+            ProjectExecutionHistoryService historyService,
             ObjectProvider<ModelProvider> modelProvider,
             ObjectMapper objectMapper,
             @Value("${app.workspaces.root:${java.io.tmpdir}/ase-workspaces}") String workspaceRoot,
@@ -100,6 +102,7 @@ public class ProjectTestRepairService {
         this.repairRepository = repairRepository;
         this.containerTestRunner = containerTestRunner;
         this.projectFileService = projectFileService;
+        this.historyService = historyService;
         this.modelProvider = modelProvider;
         this.objectMapper = objectMapper;
         this.workspaceRoot = Path.of(workspaceRoot).toAbsolutePath().normalize();
@@ -128,6 +131,14 @@ public class ProjectTestRepairService {
                 task,
                 failedRun,
                 failureSignature));
+        historyService.record(
+                projectId,
+                taskId,
+                "REPAIR",
+                "QUEUED",
+                "Queued isolated test-failure diagnosis and repair.",
+                "test_repair",
+                repair.getId());
         UUID repairId = repair.getId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -542,6 +553,14 @@ public class ProjectTestRepairService {
                 exitCode,
                 bounded(verificationOutput, 200000));
         repairRepository.save(repair);
+        historyService.record(
+                repair.getProject().getId(),
+                repair.getTask().getId(),
+                "REPAIR",
+                status.name(),
+                "Repair finished with status " + status + ".",
+                "test_repair",
+                repair.getId());
     }
 
     private String json(Object value) {

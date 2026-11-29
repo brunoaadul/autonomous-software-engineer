@@ -44,6 +44,7 @@ public class ProjectCommandService {
     private final ProjectRepository projectRepository;
     private final ProjectTaskRepository projectTaskRepository;
     private final ProjectCommandExecutionRepository executionRepository;
+    private final ProjectExecutionHistoryService historyService;
     private final ObjectMapper objectMapper;
     private final Path workspaceRoot;
     private final ExecutorService executor;
@@ -54,11 +55,13 @@ public class ProjectCommandService {
             ProjectRepository projectRepository,
             ProjectTaskRepository projectTaskRepository,
             ProjectCommandExecutionRepository executionRepository,
+            ProjectExecutionHistoryService historyService,
             ObjectMapper objectMapper,
             @Value("${app.workspaces.root:${java.io.tmpdir}/ase-workspaces}") String workspaceRoot) {
         this.projectRepository = projectRepository;
         this.projectTaskRepository = projectTaskRepository;
         this.executionRepository = executionRepository;
+        this.historyService = historyService;
         this.objectMapper = objectMapper;
         this.workspaceRoot = Path.of(workspaceRoot).toAbsolutePath().normalize();
         this.executor = Executors.newFixedThreadPool(4);
@@ -91,7 +94,15 @@ public class ProjectCommandService {
 
         ProjectCommandExecution execution = executionRepository.save(
                 new ProjectCommandExecution(project, task, executable, argumentsJson, request.timeoutSeconds()));
-        executor.submit(() -> execute(execution.getId(), projectId, executable, arguments,
+        historyService.record(
+                projectId,
+                taskId,
+                "COMMAND",
+                "RUNNING",
+                "Started allowlisted command: " + executable,
+                "command_execution",
+                execution.getId());
+        executor.submit(() -> execute(execution.getId(), projectId, taskId, executable, arguments,
                 request.timeoutSeconds()));
         return toResponse(execution);
     }
@@ -139,12 +150,21 @@ public class ProjectCommandService {
         cancelledExecutions.add(executionId);
         execution.complete(CommandExecutionStatus.CANCELLED, null, execution.getStdout(), "Command cancelled.");
         runningProcesses.remove(executionId);
+        historyService.record(
+                projectId,
+                taskId,
+                "COMMAND",
+                "CANCELLED",
+                "Command execution was cancelled.",
+                "command_execution",
+                executionId);
         return toResponse(executionRepository.save(execution));
     }
 
     private void execute(
             UUID executionId,
             UUID projectId,
+            UUID taskId,
             String executable,
             List<String> arguments,
             int timeoutSeconds) {
@@ -208,6 +228,15 @@ public class ProjectCommandService {
             if (!cancelledExecutions.contains(executionId)) {
                 executionRepository.save(execution);
             }
+            historyService.record(
+                    projectId,
+                    taskId,
+                    "COMMAND",
+                    execution.getStatus().name(),
+                    "Command " + execution.getExecutable() + " finished with status " + execution.getStatus()
+                            + ", exit code " + execution.getExitCode() + ".",
+                    "command_execution",
+                    executionId);
             cancelledExecutions.remove(executionId);
         }
     }

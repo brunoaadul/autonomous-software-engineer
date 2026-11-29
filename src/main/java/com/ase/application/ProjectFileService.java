@@ -39,14 +39,17 @@ public class ProjectFileService {
 
     private final ProjectRepository projectRepository;
     private final ProjectFileChangeRepository fileChangeRepository;
+    private final ProjectExecutionHistoryService historyService;
     private final Path workspaceRoot;
 
     public ProjectFileService(
             ProjectRepository projectRepository,
             ProjectFileChangeRepository fileChangeRepository,
+            ProjectExecutionHistoryService historyService,
             @Value("${app.workspaces.root:${java.io.tmpdir}/ase-workspaces}") String workspaceRoot) {
         this.projectRepository = projectRepository;
         this.fileChangeRepository = fileChangeRepository;
+        this.historyService = historyService;
         this.workspaceRoot = Path.of(workspaceRoot).toAbsolutePath().normalize();
     }
 
@@ -76,7 +79,9 @@ public class ProjectFileService {
                 previous,
                 request.content());
         change.apply();
-        return toResponse(fileChangeRepository.save(change));
+        ProjectFileChange saved = fileChangeRepository.save(change);
+        recordFileChange(projectId, saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -136,7 +141,9 @@ public class ProjectFileService {
                         change.previousContent(),
                         change.proposedContent());
                 history.apply();
-                responses.add(toResponse(fileChangeRepository.save(history)));
+                ProjectFileChange saved = fileChangeRepository.save(history);
+                recordFileChange(projectId, saved);
+                responses.add(toResponse(saved));
             }
             return List.copyOf(responses);
         } catch (IOException | RuntimeException exception) {
@@ -151,6 +158,110 @@ public class ProjectFileService {
                             : "The verified repair could not be applied and some previous file contents could not be restored. Inspect the project workspace.",
                     exception);
         }
+    }
+
+    @Transactional
+    public List<ProjectFileChangeResponse> applyVerifiedImplementation(
+            UUID accountId,
+            UUID projectId,
+            List<VerifiedProjectFileChange> changes) {
+        Project project = findOwnedProject(accountId, projectId);
+        if (changes == null || changes.isEmpty() || changes.size() > 10) {
+            throw badRequest("An implementation step must change between one and ten source or test files.");
+        }
+
+        List<PreparedRepairChange> prepared = new ArrayList<>();
+        Set<String> paths = new HashSet<>();
+        int total = 0;
+        for (VerifiedProjectFileChange change : changes) {
+            String normalized = normalizePath(change.path());
+            if (!isImplementationSource(normalized) || !paths.add(normalized)
+                    || change.proposedContent() == null || change.proposedContent().contains("\0")
+                    || change.proposedContent().length() > 50000) {
+                throw badRequest("The implementation contains an invalid, duplicate, or unsupported file change.");
+            }
+            total += change.proposedContent().length();
+            if (total > 100000) {
+                throw badRequest("The implementation exceeds the total file change size limit.");
+            }
+            Path target = resolveWorkspaceFile(projectId, normalized);
+            verifyNoSymlinkPath(projectId, target);
+            String current = Files.isRegularFile(target) ? readUtf8(target) : null;
+            if (!Objects.equals(current, change.expectedContent())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "A project file changed while the implementation was being verified.");
+            }
+            prepared.add(new PreparedRepairChange(normalized, target, current, change.proposedContent()));
+        }
+
+        List<PreparedRepairChange> applied = new ArrayList<>();
+        try {
+            for (PreparedRepairChange change : prepared) {
+                verifyNoSymlinkPath(projectId, change.target());
+                String current = Files.isRegularFile(change.target()) ? readUtf8(change.target()) : null;
+                if (!Objects.equals(current, change.previousContent())) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "A project file changed while the implementation was being applied.");
+                }
+                Files.createDirectories(change.target().getParent());
+                writeAtomically(change.target(), change.proposedContent());
+                applied.add(change);
+            }
+
+            List<ProjectFileChangeResponse> responses = new ArrayList<>();
+            for (PreparedRepairChange change : prepared) {
+                FileChangeAction action = change.previousContent() == null
+                        ? FileChangeAction.CREATE
+                        : FileChangeAction.MODIFY;
+                ProjectFileChange history = new ProjectFileChange(
+                        project,
+                        change.path(),
+                        action,
+                        FileChangeStatus.APPLIED,
+                        change.previousContent(),
+                        change.proposedContent());
+                history.apply();
+                ProjectFileChange saved = fileChangeRepository.save(history);
+                recordFileChange(projectId, saved);
+                responses.add(toResponse(saved));
+            }
+            return List.copyOf(responses);
+        } catch (IOException | RuntimeException exception) {
+            boolean restored = rollbackRepair(applied, exception);
+            if (exception instanceof ResponseStatusException responseStatusException) {
+                throw responseStatusException;
+            }
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    restored
+                            ? "The verified implementation could not be applied; previous file contents were restored."
+                            : "The verified implementation could not be applied and some previous file contents could not be restored. Inspect the project workspace.",
+                    exception);
+        }
+    }
+
+    private static boolean isImplementationSource(String path) {
+        String normalized = path.toLowerCase(java.util.Locale.ROOT);
+        if (!normalized.startsWith("src/") || normalized.length() > 1024) {
+            return false;
+        }
+        for (String segment : normalized.split("/")) {
+            if (segment.isBlank() || segment.equals(".") || segment.equals("..")
+                    || segment.startsWith(".") || segment.equals("node_modules")
+                    || TestSandboxWorkspace.isSensitiveFile(segment)) {
+                return false;
+            }
+        }
+        String filename = Path.of(normalized).getFileName().toString();
+        int extensionIndex = filename.lastIndexOf('.');
+        if (extensionIndex < 0) {
+            return false;
+        }
+        return Set.of(
+                ".java", ".kt", ".js", ".jsx", ".ts", ".tsx", ".py", ".go", ".cs",
+                ".html", ".css", ".sql").contains(filename.substring(extensionIndex));
     }
 
     @Transactional
@@ -174,7 +285,8 @@ public class ProjectFileService {
                 previous,
                 null);
         change.apply();
-        fileChangeRepository.save(change);
+        ProjectFileChange saved = fileChangeRepository.save(change);
+        recordFileChange(projectId, saved);
     }
 
     @Transactional(readOnly = true)
@@ -218,7 +330,9 @@ public class ProjectFileService {
                 FileChangeStatus.PROPOSED,
                 previous,
                 action == FileChangeAction.DELETE ? null : request.content());
-        return toResponse(fileChangeRepository.save(change));
+        ProjectFileChange saved = fileChangeRepository.save(change);
+        recordFileChange(projectId, saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -247,7 +361,9 @@ public class ProjectFileService {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The proposed file change could not be applied.");
         }
         change.apply();
-        return toResponse(fileChangeRepository.save(change));
+        ProjectFileChange saved = fileChangeRepository.save(change);
+        recordFileChange(projectId, saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -262,7 +378,19 @@ public class ProjectFileService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only proposed file changes can be rejected.");
         }
         change.reject(request.reason().trim());
-        return toResponse(fileChangeRepository.save(change));
+        ProjectFileChange saved = fileChangeRepository.save(change);
+        recordFileChange(projectId, saved);
+        return toResponse(saved);
+    }
+
+    private void recordFileChange(UUID projectId, ProjectFileChange change) {
+        historyService.recordProjectEvent(
+                projectId,
+                "FILE_CHANGE",
+                change.getStatus().name(),
+                change.getAction() + " " + change.getPath(),
+                "file_change",
+                change.getId());
     }
 
     @Transactional(readOnly = true)

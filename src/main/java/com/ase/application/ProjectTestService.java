@@ -42,6 +42,7 @@ public class ProjectTestService {
     private final ProjectRepository projectRepository;
     private final ProjectTaskRepository projectTaskRepository;
     private final ProjectTestRunRepository testRunRepository;
+    private final ProjectExecutionHistoryService historyService;
     private final ContainerTestRunner containerTestRunner;
     private final Path workspaceRoot;
     private final Path sandboxRoot;
@@ -54,12 +55,14 @@ public class ProjectTestService {
             ProjectRepository projectRepository,
             ProjectTaskRepository projectTaskRepository,
             ProjectTestRunRepository testRunRepository,
+            ProjectExecutionHistoryService historyService,
             ContainerTestRunner containerTestRunner,
             @Value("${app.workspaces.root:${java.io.tmpdir}/ase-workspaces}") String workspaceRoot,
             @Value("${app.test-runner.sandbox-root:${java.io.tmpdir}/ase-test-sandboxes}") String sandboxRoot) {
         this.projectRepository = projectRepository;
         this.projectTaskRepository = projectTaskRepository;
         this.testRunRepository = testRunRepository;
+        this.historyService = historyService;
         this.containerTestRunner = containerTestRunner;
         this.workspaceRoot = Path.of(workspaceRoot).toAbsolutePath().normalize();
         this.sandboxRoot = Path.of(sandboxRoot).toAbsolutePath().normalize();
@@ -97,11 +100,19 @@ public class ProjectTestService {
                 request.framework(),
                 workingDirectory,
                 request.timeoutSeconds()));
+        historyService.record(
+                projectId,
+                taskId,
+                "TEST_RUN",
+                "QUEUED",
+                "Queued " + request.framework() + " tests.",
+                "test_run",
+                run.getId());
         UUID runId = run.getId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                executor.submit(() -> execute(runId, projectId));
+                executor.submit(() -> execute(runId, projectId, taskId));
             }
         });
         return toResponse(run);
@@ -160,12 +171,21 @@ public class ProjectTestService {
                     ? "Test run cancelled."
                     : "Test cancellation failed: " + safeMessage(cancellationFailure);
             run.complete(status, null, null, null, null, null, output);
-            ProjectTestRunResponse response = toResponse(testRunRepository.save(run));
+            testRunRepository.save(run);
+            historyService.record(
+                    projectId,
+                    taskId,
+                    "TEST_RUN",
+                    status.name(),
+                    "Test run was cancelled.",
+                    "test_run",
+                    runId);
+            ProjectTestRunResponse response = toResponse(run);
             return response;
         }
     }
 
-    private void execute(UUID runId, UUID projectId) {
+    private void execute(UUID runId, UUID projectId, UUID taskId) {
         Object lock = runLocks.computeIfAbsent(runId, ignored -> new Object());
         ProjectTestRun run = null;
         Path sandbox = null;
@@ -216,6 +236,16 @@ public class ProjectTestService {
                 run.complete(status, result.exitCode(), counts.tests(), counts.failures(), counts.errors(),
                         counts.skipped(), output);
                 testRunRepository.save(run);
+                historyService.record(
+                        projectId,
+                        taskId,
+                        "TEST_RUN",
+                        status.name(),
+                        "Test run finished with status " + status + ", exit code " + result.exitCode()
+                                + ", tests " + counts.tests() + ", failures " + counts.failures()
+                                + ", errors " + counts.errors() + ".",
+                        "test_run",
+                        runId);
             }
         } catch (IOException exception) {
             completeWithError(runId, lock, run, "The disposable test workspace could not be prepared: "
@@ -270,6 +300,14 @@ public class ProjectTestService {
                     null,
                     message);
             testRunRepository.save(run);
+            historyService.record(
+                    run.getProject().getId(),
+                    run.getTask().getId(),
+                    "TEST_RUN",
+                    ProjectTestRunStatus.ERROR.name(),
+                    "Test execution failed; inspect the linked test-run output.",
+                    "test_run",
+                    runId);
         }
     }
 
