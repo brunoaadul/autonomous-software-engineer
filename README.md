@@ -22,12 +22,19 @@ variables as needed:
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret | unset |
 | `BILLING_SUCCESS_URL` | Checkout success redirect URL | `http://localhost:8080/?billing=success` |
 | `BILLING_CANCEL_URL` | Checkout cancel redirect URL | `http://localhost:8080/?billing=cancel` |
-| `AI_PROVIDER` | Task analysis provider (`offline` or `ollama`) | `offline` |
+| `AI_PROVIDER` | Task analysis provider (`admin`, `offline`, or `ollama`) | `admin` |
+| `APP_ADMIN_EMAILS` | Comma-separated allowlist of administrator email addresses | unset |
+| `APP_ADMIN_ENCRYPTION_KEY` | Base64-encoded 32-byte key used to encrypt provider credentials | unset |
 | `OLLAMA_BASE_URL` | Loopback Ollama URL (only used when provider is `ollama`) | `http://localhost:11434` |
 | `OLLAMA_MODEL` | Locally installed Ollama model | `qwen2.5-coder:7b` |
 
 Database schema changes are applied by Flyway at startup. Keep Stripe keys in
 environment-specific secret storage; never commit them.
+Configure `APP_ADMIN_EMAILS` with at least one trusted address before
+registering that account. Generate `APP_ADMIN_ENCRYPTION_KEY` with a secure
+random 32-byte key, Base64-encode it, and keep it stable in secret storage:
+changing it makes previously saved provider credentials undecryptable. Never
+commit the key or provider API keys.
 
 ```shell
 mvn spring-boot:run
@@ -67,9 +74,25 @@ public origin.
   hours and only their SHA-256 hashes are stored.
 - Passwords must be at least 12 characters; BCrypt hashes are stored.
 
-The health endpoint, registration, login, and billing setup/webhook routes are
-available without a saved payment method. Other `/api/v1/` routes require a
-valid bearer token and a payment method confirmed by Stripe.
+New accounts receive 30 days of access without a payment method. After the
+trial, a payment method confirmed by Stripe is required for application
+features. Allowlisted administrators can access the admin API without a
+payment method.
+
+## Administration and LLM providers
+
+After an allowlisted administrator signs in, the web console exposes the
+administration panel. It can configure OpenAI, Anthropic, Google Gemini, Azure
+OpenAI, OpenAI-compatible endpoints, and local Ollama; inspect the latest 100
+accounts and projects; and enable or disable user accounts. Disabling an
+account revokes its active sessions. Provider API keys are encrypted at rest
+with `APP_ADMIN_ENCRYPTION_KEY` and are write-only: the API never returns them.
+The provider test action sends a minimal test prompt to that provider.
+
+`AI_PROVIDER=admin` routes model requests through the currently active provider
+configured in the panel. `AI_PROVIDER=offline` disables dashboard-managed
+provider routing, while `AI_PROVIDER=ollama` uses the standalone Ollama
+configuration above.
 
 ## Projects
 
@@ -170,6 +193,36 @@ parent traversal, and `.git` internals. File changes are recorded in
 PostgreSQL. The application does not implement general engineering requests
 autonomously; test-driven fixes that pass isolated verification are the
 exception described below.
+
+## Git and pull-request workflow
+
+The authenticated, project-owner-scoped version-control API is rooted at
+`/api/v1/projects/{projectId}/version-control`. It supports repository
+initialization, status and branch listing, development-branch creation,
+working/staged diffs, commit history, deterministic commit-message suggestions,
+selected-file commits, push/pull to `origin`, conflict listing and explicit
+file-content resolution, and restore of tracked files from a selected commit
+(or `HEAD`). Commit and restore requests name exact relative file paths;
+credential files, `.git` internals, traversal, and symbolic links are rejected.
+Restores require an explicit discard confirmation.
+
+Pull requests use the server account's existing `gh` authentication:
+`GET /pull-requests?state=open` lists requests and `POST /pull-requests` opens
+one for the current development branch. `GET /pull-requests/{number}/review`
+returns the current diff and a short-lived review token. Merging requires that
+token and rechecks the diff and head revision, so a changed pull request must
+be reviewed again. Merge methods are `merge`, `squash`, and `rebase`.
+
+Install Git for local version-control operations and GitHub CLI (`gh`) for
+pull-request operations. Authenticate `gh` as the operating-system account
+running the application (`gh auth login`). This deployment uses that
+server-local identity rather than storing per-user Git credentials; in a
+multi-user deployment, remote operations therefore share that configured
+identity. The application removes credential-like environment variables,
+disables interactive prompts, does not persist Git credentials, and redacts
+credentials embedded in remote URLs from command output. Pulling requires a
+clean worktree and an upstream branch; merge conflicts are reported and must
+be resolved explicitly before committing the merge.
 
 ## Terminal command execution
 

@@ -9,15 +9,15 @@ current application source, tests, and static console.
 
 | Status | Count |
 |---|---:|
-| Implemented end to end | 3 |
+| Implemented end to end | 4 |
 | Partially implemented | 9 |
-| Not implemented | 14 |
-| Not fully implemented (partial + absent) | 23 of 26 |
+| Not implemented | 13 |
+| Not fully implemented (partial + absent) | 22 of 26 |
 
 “Implemented” means the capability exists at the level described by the
 roadmap bullet. “Partial” means the code covers a limited subset, not the
 complete capability. The earlier estimates of incomplete capabilities were
-incorrect; this assessment previously found 24, updated after complete terminal execution support to 23.
+incorrect; this assessment now reflects the implemented Git workflow.
 
 ## Current product surface
 
@@ -25,8 +25,9 @@ The application currently provides account registration and login, revocable
 bearer sessions, Stripe payment-method setup and access gating, project
 creation/listing, persistent project memory, repository structure inspection,
 task intake and interpretation, clarification and plan review, task
-status/history, project progress summaries, allowlisted terminal commands, and
-Docker-isolated project test execution with verified test-driven repairs.
+status/history, project progress summaries, allowlisted terminal commands,
+Docker-isolated project test execution with verified test-driven repairs, and
+project-scoped Git and pull-request workflows.
 
 The principal implementation evidence is in
 [`AuthService`](./src/main/java/com/ase/application/AuthService.java),
@@ -52,7 +53,7 @@ and [`ProjectProgressService`](./src/main/java/com/ase/application/ProjectProgre
 | Terminal command execution | Implemented | [`ProjectCommandController`](./src/main/java/com/ase/api/ProjectCommandController.java) and [`ProjectCommandService`](./src/main/java/com/ase/application/ProjectCommandService.java) provide task-linked allowlisted execution, workspace isolation, timeouts, cancellation, persisted output, and command history. Shell syntax and unapproved executables are rejected. |
 | Test execution | Partial | [`ProjectTestController`](./src/main/java/com/ase/api/ProjectTestController.java) and [`ProjectTestService`](./src/main/java/com/ase/application/ProjectTestService.java) run Maven, Gradle, or npm tests in constrained Docker containers and persist status, output, and supported XML report counts. Test generation and broad acceptance-criteria verification are not implemented. |
 | Error analysis and correction | Partial | [`ProjectTestRepairService`](./src/main/java/com/ase/application/ProjectTestRepairService.java) diagnoses failed test output, requests bounded source-only fixes from the configured local model, verifies candidates in an isolated container, and applies only passing changes with file history. General runtime-log analysis, non-test debugging, and multi-attempt autonomous repair are not implemented. |
-| Git integration | Partial | Read-only shallow clone and revision inspection exist; branch, commit, push, merge, and pull-request workflows do not. |
+| Git integration | Implemented | [`ProjectVersionControlController`](./src/main/java/com/ase/api/ProjectVersionControlController.java) and [`ProjectVersionControlService`](./src/main/java/com/ase/application/ProjectVersionControlService.java) provide initialization, status, branch creation, diff/history, suggested messages, selected-file commits, push/pull, restore-by-revision, conflict resolution, and GitHub CLI pull-request create/review/merge. Remote operations use the server's preconfigured `gh` identity; merging requires a short-lived review token and unchanged diff/head. |
 | Execution history | Partial | [`ProjectTaskStatusEvent`](./src/main/java/com/ase/domain/ProjectTaskStatusEvent.java) records workflow status changes, not agent actions, tool calls, file changes, or execution results. |
 
 ### Phase 2 — Autonomous software engineer
