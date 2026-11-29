@@ -37,6 +37,8 @@
           <span class="workspace-name">New project space</span>
         </div>
         <div class="topbar-actions" id="topbarActions">
+          <button class="text-button" id="adminPanelButton" type="button" hidden>Admin</button>
+          <button class="text-button" id="backToWorkbenchButton" type="button" hidden>Workbench</button>
           <button class="text-button" id="signOutButton" type="button" hidden>Sign out</button>
         </div>
       </header>
@@ -54,10 +56,10 @@
 
         <div class="notice" id="billingNotice" hidden role="status" aria-live="polite">
           <div>
-            <span class="notice-kicker">PAYMENT METHOD</span>
-            <strong id="billingNoticeTitle">Card setup required</strong>
+            <span class="notice-kicker">30-DAY FREE TRIAL</span>
+            <strong id="billingNoticeTitle">Free for 30 days</strong>
           </div>
-          <button class="button secondary" id="billingNoticeButton" type="button">Set up card</button>
+          <button class="button secondary" id="billingNoticeButton" type="button">Optional card setup</button>
         </div>
 
         <div id="loadingState" class="loading-panel" aria-live="polite">
@@ -115,11 +117,11 @@
           <article class="setup-card">
             <div class="setup-status">
               <span class="status-dot lime" aria-hidden="true"></span>
-              <span>ACCOUNT READY</span>
+              <span>OPTIONAL PAYMENT SETUP</span>
             </div>
-            <p class="eyebrow">Payment method</p>
-            <h2 id="setupTitle">Set up a card to continue.</h2>
-            <p>Your card is saved securely through Stripe-hosted Checkout. This setup makes no charge or hold and starts no subscription.</p>
+            <p class="eyebrow">30-day free trial</p>
+            <h2 id="setupTitle">A card is optional during the trial.</h2>
+            <p>You can save a card now for uninterrupted access after the 30-day trial. This setup makes no charge or hold.</p>
             <div class="setup-facts" aria-label="Payment setup facts">
               <div><span>No charge</span><small>Card setup only</small></div>
               <div><span>No hold</span><small>Nothing reserved</small></div>
@@ -239,6 +241,102 @@
                 <time id="codebaseInspectedAt"></time>
               </article>
             </section>
+            <section class="task-intake" id="gitSection" hidden aria-labelledby="gitTitle">
+              <div class="project-list-heading">
+                <h3 id="gitTitle">Git and pull requests</h3>
+                <span class="availability">PROJECT VERSION CONTROL</span>
+              </div>
+              <p class="empty-copy">Manage project branches, review diffs, commit selected files, synchronize with origin, and create or review pull requests. Remote actions use the server's existing Git and GitHub CLI authentication.</p>
+              <p class="project-list-status" id="gitStatus" aria-live="polite">Checking repository status…</p>
+              <div class="project-form-actions">
+                <button class="button secondary" id="gitInitialize" type="button">Initialize Git</button>
+                <button class="button secondary" id="gitRefresh" type="button">Refresh status</button>
+                <button class="button secondary" id="gitLoadHistory" type="button">Load commit history</button>
+                <button class="button secondary" id="gitShowDiff" type="button">Show working diff</button>
+                <button class="button secondary" id="gitShowStagedDiff" type="button">Show staged diff</button>
+                <button class="button secondary" id="gitPush" type="button">Push</button>
+                <button class="button secondary" id="gitPull" type="button">Pull</button>
+              </div>
+              <form id="gitBranchForm">
+                <div class="field">
+                  <label for="gitBranchName">New development branch</label>
+                  <input id="gitBranchName" name="name" maxlength="200" placeholder="feature/short-description" required>
+                </div>
+                <button class="button primary project-submit" type="submit">Create branch</button>
+              </form>
+              <form id="gitCommitForm">
+                <div class="field">
+                  <label for="gitCommitPaths">Files to commit (one project-relative path per line)</label>
+                  <textarea id="gitCommitPaths" name="paths" rows="3" maxlength="10000" required></textarea>
+                </div>
+                <div class="field">
+                  <label for="gitCommitMessage">Commit message</label>
+                  <textarea id="gitCommitMessage" name="message" rows="2" maxlength="200" required></textarea>
+                </div>
+                <div class="project-form-actions">
+                  <button class="button secondary" id="gitSuggestMessage" type="button">Suggest message</button>
+                  <button class="button primary" type="submit">Commit selected files</button>
+                </div>
+              </form>
+              <form id="gitRestoreForm">
+                <div class="field">
+                  <label for="gitRestorePaths">Tracked files to restore (one path per line)</label>
+                  <textarea id="gitRestorePaths" name="paths" rows="2" maxlength="10000" required></textarea>
+                </div>
+                <div class="field">
+                  <label for="gitRestoreRevision">Restore source (default HEAD; commit hash or branch also accepted)</label>
+                  <input id="gitRestoreRevision" name="sourceRevision" maxlength="200" placeholder="HEAD">
+                </div>
+                <label class="checkbox-field">
+                  <input id="gitRestoreConfirm" type="checkbox" required>
+                  Discard selected staged and unstaged changes.
+                </label>
+                <button class="button secondary project-submit" type="submit">Restore selected files</button>
+              </form>
+              <form id="gitConflictForm">
+                <div class="field">
+                  <label for="gitConflictPath">Conflicted file path</label>
+                  <input id="gitConflictPath" maxlength="1024" required>
+                </div>
+                <div class="field">
+                  <label for="gitConflictContent">Resolved file contents</label>
+                  <textarea id="gitConflictContent" rows="5" maxlength="500000" required></textarea>
+                </div>
+                <button class="button secondary project-submit" type="submit">Save and stage resolution</button>
+              </form>
+              <form id="gitPullRequestForm">
+                <div class="field">
+                  <label for="gitPullRequestTitle">Pull-request title</label>
+                  <input id="gitPullRequestTitle" maxlength="200" required>
+                </div>
+                <div class="field">
+                  <label for="gitPullRequestBase">Base branch</label>
+                  <input id="gitPullRequestBase" maxlength="200" value="main" required>
+                </div>
+                <div class="field">
+                  <label for="gitPullRequestBody">Description</label>
+                  <textarea id="gitPullRequestBody" rows="3" maxlength="10000"></textarea>
+                </div>
+                <button class="button primary project-submit" type="submit">Create pull request</button>
+              </form>
+              <div class="project-form-actions">
+                <button class="button secondary" id="gitLoadPullRequests" type="button">Load open pull requests</button>
+                <label for="gitPullRequestNumber">PR number</label>
+                <input id="gitPullRequestNumber" type="number" min="1" step="1">
+                <button class="button secondary" id="gitReviewPullRequest" type="button">Review diff</button>
+                <select id="gitMergeMethod" aria-label="Pull-request merge method">
+                  <option value="squash">Squash</option>
+                  <option value="merge">Merge commit</option>
+                  <option value="rebase">Rebase</option>
+                </select>
+                <button class="button secondary" id="gitMergePullRequest" type="button" disabled>Merge reviewed PR</button>
+              </div>
+              <p class="form-error" id="gitError" role="alert" aria-live="assertive" hidden></p>
+              <p class="project-list-status" id="gitOperationStatus" aria-live="polite"></p>
+              <div class="project-items" id="gitPullRequestItems"></div>
+              <div class="project-items" id="gitHistoryItems"></div>
+              <pre class="project-item" id="gitOutput" hidden></pre>
+            </section>
             <section class="task-intake" id="commandSection" hidden aria-labelledby="commandTitle">
               <div class="project-list-heading">
                 <h3 id="commandTitle">Terminal execution</h3>
@@ -331,6 +429,111 @@
               <strong>Allowlisted</strong>
             </div>
           </aside>
+        </section>
+
+        <section class="admin-layout" id="adminSection" hidden aria-labelledby="adminTitle">
+          <header class="admin-heading">
+            <div>
+              <p class="eyebrow">ADMINISTRATION / PLATFORM</p>
+              <h2 id="adminTitle">Application control</h2>
+              <p>Manage model providers, user access, and a platform-wide project overview.</p>
+            </div>
+          </header>
+
+          <div class="admin-overview" id="adminOverview" aria-live="polite">
+            <div class="admin-stat"><span>Accounts</span><strong id="adminAccountCount">—</strong></div>
+            <div class="admin-stat"><span>Enabled accounts</span><strong id="adminEnabledAccountCount">—</strong></div>
+            <div class="admin-stat"><span>Projects</span><strong id="adminProjectCount">—</strong></div>
+            <div class="admin-stat"><span>Active LLM</span><strong id="adminActiveProvider">—</strong></div>
+          </div>
+          <p class="form-error" id="adminError" role="alert" aria-live="assertive" hidden></p>
+
+          <section class="admin-card" aria-labelledby="adminProviderTitle">
+            <div class="admin-section-heading">
+              <div>
+                <p class="eyebrow">MODEL ROUTING</p>
+                <h3 id="adminProviderTitle">LLM providers and credentials</h3>
+              </div>
+              <span class="availability" id="adminEncryptionStatus">Checking encryption key</span>
+            </div>
+            <p class="admin-security-note">Credentials are encrypted on the server and never displayed again after saving. Model prompts and project context are sent to the active provider. Set <code>APP_ADMIN_ENCRYPTION_KEY</code> to a Base64-encoded 32-byte key before saving API credentials.</p>
+            <div class="admin-provider-layout">
+              <div>
+                <p class="eyebrow">CONFIGURED PROVIDERS</p>
+                <div class="admin-provider-list" id="adminProviderItems"></div>
+              </div>
+              <form id="adminProviderForm" class="admin-provider-form">
+                <div class="field">
+                  <label for="adminProvider">Provider</label>
+                  <select id="adminProvider" name="provider" required>
+                    <option value="OPENAI">OpenAI</option>
+                    <option value="ANTHROPIC">Anthropic</option>
+                    <option value="GOOGLE">Google Gemini</option>
+                    <option value="AZURE_OPENAI">Azure OpenAI</option>
+                    <option value="OPENAI_COMPATIBLE">OpenAI-compatible</option>
+                    <option value="OLLAMA">Ollama (local)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="adminProviderBaseUrl">Base URL</label>
+                  <input id="adminProviderBaseUrl" name="baseUrl" type="url" maxlength="2000" required>
+                </div>
+                <div class="field">
+                  <label for="adminProviderModel">Model / deployment</label>
+                  <input id="adminProviderModel" name="model" type="text" maxlength="200" required>
+                </div>
+                <div class="field" id="adminApiVersionField" hidden>
+                  <label for="adminProviderApiVersion">Azure API version</label>
+                  <input id="adminProviderApiVersion" name="apiVersion" type="text" maxlength="100">
+                </div>
+                <div class="field" id="adminApiKeyField">
+                  <label for="adminProviderKey">API key</label>
+                  <input id="adminProviderKey" name="apiKey" type="password" maxlength="4096" autocomplete="new-password" placeholder="Leave empty to keep the saved key">
+                  <span class="field-help">The key is write-only; it is not returned by the API.</span>
+                </div>
+                <label class="admin-checkbox"><input id="adminProviderEnabled" type="checkbox"> Enable provider</label>
+                <label class="admin-checkbox"><input id="adminProviderActive" type="checkbox"> Use for new LLM requests</label>
+                <label class="admin-checkbox"><input id="adminProviderClearKey" type="checkbox"> Remove saved API key</label>
+                <div class="admin-form-actions">
+                  <button class="button primary" id="adminProviderSave" type="submit">Save provider</button>
+                  <button class="button secondary" id="adminProviderTest" type="button">Test provider</button>
+                </div>
+                <p class="project-list-status" id="adminProviderStatus" aria-live="polite"></p>
+              </form>
+            </div>
+          </section>
+
+          <section class="admin-card" aria-labelledby="adminUsersTitle">
+            <div class="admin-section-heading">
+              <div>
+                <p class="eyebrow">ACCESS CONTROL</p>
+                <h3 id="adminUsersTitle">Accounts</h3>
+              </div>
+              <span class="availability">Latest 100</span>
+            </div>
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead><tr><th>Email</th><th>Status</th><th>Role</th><th>Created</th><th>Action</th></tr></thead>
+                <tbody id="adminUserRows"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="admin-card" aria-labelledby="adminProjectsTitle">
+            <div class="admin-section-heading">
+              <div>
+                <p class="eyebrow">WORKSPACE OVERSIGHT</p>
+                <h3 id="adminProjectsTitle">Projects across the platform</h3>
+              </div>
+              <span class="availability">Latest 100</span>
+            </div>
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead><tr><th>Project</th><th>Owner</th><th>Repository</th><th>Created</th></tr></thead>
+                <tbody id="adminProjectRows"></tbody>
+              </table>
+            </div>
+          </section>
         </section>
 
         <footer class="health-strip" aria-label="Service status">

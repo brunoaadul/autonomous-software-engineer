@@ -1,6 +1,6 @@
 "use strict";
 const TOKEN_KEY="ase.accessToken";
-const state={token:sessionStorage.getItem(TOKEN_KEY),account:null,selectedProjectId:null};
+const state={token:sessionStorage.getItem(TOKEN_KEY),account:null,selectedProjectId:null,gitReviewToken:null,gitReviewNumber:null,adminProviders:[],selectedAdminProvider:null};
 let testRunPoll=null;
 const $=(id)=>document.getElementById(id);
 function setHidden(element,hidden){element.hidden=hidden}
@@ -8,7 +8,7 @@ function parseApiError(payload,status){
   if(payload&&typeof payload.message==="string"&&payload.message.trim())return payload.message;
   if(payload&&typeof payload.error==="string"&&payload.error.trim())return payload.error;
   if(status===401)return "Your session is no longer valid. Please sign in again.";
-  if(status===402)return "A saved payment method is required.";
+  if(status===402)return "Your 30-day free trial has ended. Add a payment method to continue.";
   if(status===429)return "Too many requests. Please try again shortly.";
   if(status>=500)return "The service is temporarily unavailable. Please try again.";
   return "The request could not be completed.";
@@ -48,7 +48,8 @@ function setAuthMode(mode){
 }
 function showLoggedOut(){
   state.account=null;setHidden($("loadingState"),true);setHidden($("authSection"),false);
-  setHidden($("setupSection"),true);setHidden($("workbenchSection"),true);setHidden($("billingNotice"),true);setHidden($("codebaseSection"),true);
+  setHidden($("setupSection"),true);setHidden($("workbenchSection"),true);setHidden($("billingNotice"),true);setHidden($("codebaseSection"),true);setHidden($("gitSection"),true);
+  setHidden($("adminSection"),true);setHidden($("adminPanelButton"),true);setHidden($("backToWorkbenchButton"),true);
   setHidden($("signOutButton"),true);$("pageTitle").textContent="Start with a clear workspace.";
   $("greetingEyebrow").textContent="AUTONOMOUS ENGINEER";$("authTelemetry").textContent="signed out";
   $("paymentTelemetry").textContent="not checked";
@@ -58,22 +59,30 @@ function showLoggedOut(){
 }
 function showLoggedIn(account){
   state.account=account;setHidden($("loadingState"),true);setHidden($("authSection"),true);setHidden($("signOutButton"),false);
+  setHidden($("adminPanelButton"),!account.admin);setHidden($("backToWorkbenchButton"),true);setHidden($("adminSection"),true);
   $("accountEmail").textContent=account.email||"Unavailable";$("authTelemetry").textContent="signed in";
+  setHidden($("setupSection"),true);setHidden($("workbenchSection"),false);
+  $("pageTitle").textContent="Welcome to the workbench.";$("greetingEyebrow").textContent="WORKSPACE / "+(account.email||"ACCOUNT");
   if(account.paymentMethodSaved){
-    setHidden($("setupSection"),true);setHidden($("workbenchSection"),false);setHidden($("billingNotice"),true);
-    $("pageTitle").textContent="Welcome to the workbench.";$("greetingEyebrow").textContent="WORKSPACE / "+(account.email||"ACCOUNT");
     $("accountMethod").innerHTML='<span class="method-state">Saved</span>';$("paymentTelemetry").textContent="saved";
     $("readinessPayment").textContent="Saved";
-    loadProjects();
+    setHidden($("billingNotice"),true);
   }else{
-    setHidden($("setupSection"),false);setHidden($("workbenchSection"),true);setHidden($("billingNotice"),false);
-    $("billingNoticeTitle").textContent="Card setup required";$("pageTitle").textContent="One step before the workbench.";
-    $("greetingEyebrow").textContent="WELCOME / "+(account.email||"ACCOUNT");
-    $("accountMethod").innerHTML='<span class="method-state">Not saved</span>';$("paymentTelemetry").textContent="not saved";
-    const billing=new URLSearchParams(location.search).get("billing");
-    if(billing==="success"){$("billingError").textContent="Stripe setup returned successfully. Confirmation may take a moment; refresh to check your card status.";$("billingError").hidden=false}
-    if(billing==="cancel"){$("billingError").textContent="Card setup was canceled. No payment method was set up.";$("billingError").hidden=false}
+    $("accountMethod").innerHTML='<span class="method-state">Not needed for trial</span>';$("paymentTelemetry").textContent="trial";
+    $("readinessPayment").textContent="30-day free trial";
+    setHidden($("billingNotice"),!account.trialActive);
+    if(account.trialActive){
+      const end=new Date(account.trialEndsAt);
+      $("billingNoticeTitle").textContent=end.toString()=="Invalid Date"
+        ?"Free for 30 days"
+        :"Free trial ends "+end.toLocaleDateString();
+      $("billingNoticeButton").textContent="Optional card setup";
+    }else{
+      $("billingNoticeTitle").textContent="Trial ended - card setup required";
+      $("billingNoticeButton").textContent="Set up card";
+    }
   }
+  loadProjects();
 }
 function renderProjects(projects){
   const container=$("projectItems");
@@ -84,6 +93,7 @@ function renderProjects(projects){
     $("projectListStatus").textContent="No projects yet. Create one above to get started.";
     $("taskIntake").hidden=true;
     $("codebaseSection").hidden=true;
+    $("gitSection").hidden=true;
     $("commandSection").hidden=true;
     $("testRunSection").hidden=true;
     $("taskItems").replaceChildren();
@@ -94,6 +104,7 @@ function renderProjects(projects){
   }
   $("taskIntake").hidden=false;
   $("codebaseSection").hidden=false;
+  $("gitSection").hidden=false;
   const placeholder=document.createElement("option");
   placeholder.value="";
   placeholder.textContent="Choose a project";
@@ -130,6 +141,7 @@ function renderProjects(projects){
   }
   loadProjectTasks();
   loadCodebaseInspection();
+  loadGitStatus();
 }
 function renderTasks(tasks){
   const container=$("taskItems");
@@ -537,6 +549,118 @@ async function loadCodebaseInspection(){
     }
   }
 }
+function setGitRepositoryControls(initialized){
+  $("gitInitialize").hidden=initialized;
+  for(const id of ["gitShowDiff","gitShowStagedDiff","gitPush","gitPull","gitBranchForm",
+    "gitCommitForm","gitRestoreForm","gitConflictForm","gitPullRequestForm",
+    "gitLoadHistory","gitLoadPullRequests","gitReviewPullRequest","gitMergeMethod","gitMergePullRequest"]){
+    $(id).hidden=!initialized;
+  }
+}
+async function loadGitStatus(){
+  const projectId=state.selectedProjectId;
+  if(!projectId)return;
+  $("gitStatus").textContent="Checking repository status…";
+  try{
+    const status=await api(`/api/v1/projects/${encodeURIComponent(projectId)}/version-control/status`);
+    if(projectId!==state.selectedProjectId)return;
+    state.gitStatus=status;
+    setGitRepositoryControls(Boolean(status&&status.initialized));
+    if(!status||!status.initialized){
+      $("gitStatus").textContent="No Git repository is initialized for this project.";
+      $("gitCommitPaths").value="";$("gitRestorePaths").value="";
+      $("gitConflictForm").hidden=true;
+      return;
+    }
+    const changed=[...(status.stagedFiles||[]),...(status.modifiedFiles||[]),...(status.untrackedFiles||[])];
+    const remoteSummary=status.remotes&&status.remotes.length?` · Remotes: ${status.remotes.join(", ")}`:" · No remote configured";
+    $("gitStatus").textContent=`Branch ${status.branch||"unknown"} · ${status.stagedFiles.length} staged · ${status.modifiedFiles.length} modified · ${status.untrackedFiles.length} untracked · ${status.ahead} ahead / ${status.behind} behind${remoteSummary}`;
+    $("gitCommitPaths").value=[...new Set(changed)].join("\n");
+    $("gitRestorePaths").value=[...new Set([...(status.stagedFiles||[]),...(status.modifiedFiles||[])])].join("\n");
+    $("gitConflictForm").hidden=!Array.isArray(status.conflictedFiles)||status.conflictedFiles.length===0;
+    if(status.conflictedFiles&&status.conflictedFiles.length){
+      $("gitStatus").textContent+=` · Conflicts: ${status.conflictedFiles.join(", ")}`;
+      if(status.conflictedFiles.length===1)$("gitConflictPath").value=status.conflictedFiles[0];
+    }
+  }catch(error){
+    if(projectId===state.selectedProjectId){
+      $("gitStatus").textContent=error.message||"Repository status could not be loaded.";
+      setGitRepositoryControls(false);
+    }
+  }
+}
+async function performGitOperation(path,body=null,method="POST"){
+  $("gitError").hidden=true;$("gitOutput").hidden=true;
+  try{
+    const result=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/version-control${path}`,{
+      method,
+      ...(body===null?{}:{body:JSON.stringify(body)})
+    });
+    $("gitOperationStatus").textContent=result&&result.message?result.message:"Git operation completed.";
+    if(result&&result.status)await loadGitStatus();
+    return result;
+  }catch(error){
+    $("gitError").textContent=error.message||"Git operation could not be completed.";
+    $("gitError").hidden=false;
+    return null;
+  }
+}
+async function showGitDiff(staged){
+  const result=await performGitOperation(`/diff?staged=${staged}` ,null,"GET");
+  if(!result)return;
+  $("gitOutput").textContent=result.diff||"No diff.";
+  if(result.truncated)$("gitOutput").textContent+="\n[Diff truncated for display.]";
+  $("gitOutput").hidden=false;
+}
+async function loadGitPullRequests(){
+  $("gitError").hidden=true;
+  try{
+    const requests=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/version-control/pull-requests?state=open`);
+    const container=$("gitPullRequestItems");container.replaceChildren();
+    if(!Array.isArray(requests)||requests.length===0){
+      $("gitOperationStatus").textContent="No open pull requests were found.";
+      return;
+    }
+    for(const request of requests){
+      const article=document.createElement("article");article.className="project-item";
+      const heading=document.createElement("div");heading.className="project-item-heading";
+      const title=document.createElement("h4");title.textContent=`#${request.number} ${request.title}`;
+      const stateLabel=document.createElement("span");stateLabel.className="task-status";stateLabel.textContent=request.state;
+      heading.append(title,stateLabel);
+      const branches=document.createElement("p");branches.textContent=`${request.headBranch} → ${request.baseBranch}`;
+      article.append(heading,branches);
+      if(typeof request.url==="string"&&request.url.startsWith("https://")){
+        const link=document.createElement("a");link.href=request.url;link.rel="noopener noreferrer";link.target="_blank";link.textContent="Open pull request";
+        article.append(link);
+      }
+      container.append(article);
+    }
+    $("gitOperationStatus").textContent=`${requests.length} open pull request${requests.length===1?"":"s"}.`;
+  }catch(error){
+    $("gitError").textContent=error.message||"Pull requests could not be loaded.";
+    $("gitError").hidden=false;
+  }
+}
+async function loadGitHistory(){
+  $("gitError").hidden=true;
+  try{
+    const commits=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/version-control/history`);
+    const container=$("gitHistoryItems");container.replaceChildren();
+    for(const commit of commits||[]){
+      const article=document.createElement("article");article.className="project-item";
+      const heading=document.createElement("div");heading.className="project-item-heading";
+      const subject=document.createElement("h4");subject.textContent=commit.subject;
+      const hash=document.createElement("code");hash.textContent=commit.hash.slice(0,12);
+      heading.append(subject,hash);
+      const details=document.createElement("p");details.textContent=`${commit.author} · ${new Date(commit.committedAt).toLocaleString()}`;
+      article.append(heading,details);container.append(article);
+    }
+    if(!commits||commits.length===0)$("gitOperationStatus").textContent="No commits yet.";
+  }catch(error){
+    $("gitError").textContent=error.message||"Commit history could not be loaded.";
+    $("gitError").hidden=false;
+  }
+}
 async function loadProjects(){
   const status=$("projectListStatus");
   status.textContent="Loading projects…";
@@ -546,6 +670,128 @@ async function loadProjects(){
   }catch(error){
     status.textContent=error.message||"Projects could not be loaded.";
   }
+}
+function providerDefaults(provider){
+  const defaults={
+    OPENAI:{baseUrl:"https://api.openai.com/v1",model:"gpt-4o-mini"},
+    ANTHROPIC:{baseUrl:"https://api.anthropic.com/v1",model:"claude-3-5-sonnet-latest"},
+    GOOGLE:{baseUrl:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-2.0-flash"},
+    AZURE_OPENAI:{baseUrl:"",model:"",apiVersion:"2024-10-21"},
+    OPENAI_COMPATIBLE:{baseUrl:"",model:""},
+    OLLAMA:{baseUrl:"http://localhost:11434",model:"qwen2.5-coder:7b"}
+  };
+  return defaults[provider]||{baseUrl:"",model:""};
+}
+function selectAdminProvider(provider){
+  state.selectedAdminProvider=provider;
+  for(const button of $("adminProviderItems").querySelectorAll(".admin-provider-item")){
+    button.setAttribute("aria-pressed",String(button.dataset.provider===provider));
+  }
+  const configured=state.adminProviders.find(item=>item.provider===provider);
+  const defaults=providerDefaults(provider);
+  $("adminProvider").value=provider;
+  $("adminProviderBaseUrl").value=configured?.baseUrl||defaults.baseUrl;
+  $("adminProviderModel").value=configured?.model||defaults.model;
+  $("adminProviderApiVersion").value=configured?.apiVersion||defaults.apiVersion||"";
+  $("adminProviderKey").value="";
+  $("adminProviderEnabled").checked=Boolean(configured?.enabled);
+  $("adminProviderActive").checked=Boolean(configured?.active);
+  $("adminProviderClearKey").checked=false;
+  $("adminApiKeyField").hidden=provider==="OLLAMA";
+  $("adminApiVersionField").hidden=provider!=="AZURE_OPENAI";
+  $("adminProviderTest").disabled=!configured?.enabled;
+}
+function renderAdminProviders(providers){
+  state.adminProviders=providers;
+  const container=$("adminProviderItems");
+  container.replaceChildren();
+  for(const provider of providers){
+    const button=document.createElement("button");
+    button.type="button";button.className="admin-provider-item";
+    button.dataset.provider=provider.provider;
+    button.setAttribute("aria-pressed",String(provider.provider===state.selectedAdminProvider));
+    const name=document.createElement("strong");name.textContent=provider.displayName;
+    const status=document.createElement("span");
+    status.textContent=provider.active?"Active":provider.enabled?"Enabled":"Not configured";
+    const credential=document.createElement("small");
+    credential.textContent=provider.provider==="OLLAMA"?"Local endpoint":provider.credentialConfigured?"API key saved":"No API key";
+    button.append(name,status,credential);
+    button.addEventListener("click",()=>selectAdminProvider(provider.provider));
+    container.append(button);
+  }
+  const selected=state.selectedAdminProvider||providers.find(provider=>provider.active)?.provider||"OPENAI";
+  selectAdminProvider(selected);
+}
+function renderAdminUsers(users){
+  const rows=$("adminUserRows");rows.replaceChildren();
+  for(const user of users){
+    const row=document.createElement("tr");
+    const email=document.createElement("td");email.textContent=user.email;
+    const status=document.createElement("td");status.textContent=user.enabled?"Enabled":"Disabled";
+    const role=document.createElement("td");role.textContent=user.admin?"Admin":"User";
+    const created=document.createElement("td");created.textContent=new Date(user.createdAt).toLocaleDateString();
+    const actionCell=document.createElement("td");
+    const button=document.createElement("button");button.type="button";button.className="admin-row-action";
+    button.textContent=user.enabled?"Disable":"Enable";
+    button.disabled=user.admin;
+    button.title=user.admin?"Allowlisted admin accounts cannot be disabled here.":"Change account access";
+    button.addEventListener("click",()=>updateAdminUser(user));
+    actionCell.append(button);row.append(email,status,role,created,actionCell);rows.append(row);
+  }
+  if(users.length===0)rows.innerHTML='<tr><td colspan="5">No accounts found.</td></tr>';
+}
+function renderAdminProjects(projects){
+  const rows=$("adminProjectRows");rows.replaceChildren();
+  for(const project of projects){
+    const row=document.createElement("tr");
+    const name=document.createElement("td");name.textContent=project.name;
+    const owner=document.createElement("td");owner.textContent=project.ownerEmail;
+    const repository=document.createElement("td");repository.textContent=project.repositoryUrl||"Not connected";
+    const created=document.createElement("td");created.textContent=new Date(project.createdAt).toLocaleDateString();
+    row.append(name,owner,repository,created);rows.append(row);
+  }
+  if(projects.length===0)rows.innerHTML='<tr><td colspan="4">No projects found.</td></tr>';
+}
+async function loadAdminPanel(){
+  const error=$("adminError");error.hidden=true;
+  try{
+    const [overview,providers,users,projects]=await Promise.all([
+      api("/api/v1/admin/overview"),api("/api/v1/admin/providers"),
+      api("/api/v1/admin/users"),api("/api/v1/admin/projects")
+    ]);
+    $("adminAccountCount").textContent=overview.totalAccounts;
+    $("adminEnabledAccountCount").textContent=overview.enabledAccounts;
+    $("adminProjectCount").textContent=overview.totalProjects;
+    $("adminActiveProvider").textContent=overview.activeProvider==="NOT_CONFIGURED"?"Not configured":overview.activeProvider;
+    $("adminEncryptionStatus").textContent=overview.encryptionConfigured?"Credential encryption ready":"Set server encryption key";
+    $("adminEncryptionStatus").classList.toggle("admin-ready",overview.encryptionConfigured);
+    renderAdminProviders(providers);renderAdminUsers(users);renderAdminProjects(projects);
+  }catch(requestError){
+    error.textContent=requestError.message||"The admin dashboard could not be loaded.";
+    error.hidden=false;
+  }
+}
+function openAdminPanel(){
+  if(!state.account?.admin)return;
+  setHidden($("workbenchSection"),true);setHidden($("adminSection"),false);
+  setHidden($("adminPanelButton"),true);setHidden($("backToWorkbenchButton"),false);
+  $("pageTitle").textContent="Application control";$("greetingEyebrow").textContent="ADMIN / "+state.account.email;
+  loadAdminPanel();
+}
+function openWorkbench(){
+  setHidden($("adminSection"),true);setHidden($("workbenchSection"),false);
+  setHidden($("adminPanelButton"),!state.account?.admin);setHidden($("backToWorkbenchButton"),true);
+  $("pageTitle").textContent="Welcome to the workbench.";
+  $("greetingEyebrow").textContent="WORKSPACE / "+(state.account?.email||"ACCOUNT");
+}
+async function updateAdminUser(user){
+  const error=$("adminError");error.hidden=true;
+  try{
+    await api(`/api/v1/admin/users/${encodeURIComponent(user.accountId)}`,{
+      method:"PUT",body:JSON.stringify({enabled:!user.enabled})
+    });
+    await loadAdminPanel();
+  }catch(requestError){error.textContent=requestError.message||"Account access could not be changed.";error.hidden=false}
 }
 async function restoreSession(){
   setHidden($("loadingState"),false);
@@ -587,6 +833,49 @@ async function startCardSetup(){
   }
 }
 $("setupButton").addEventListener("click",startCardSetup);$("billingNoticeButton").addEventListener("click",startCardSetup);
+$("adminPanelButton").addEventListener("click",openAdminPanel);
+$("backToWorkbenchButton").addEventListener("click",openWorkbench);
+$("adminProvider").addEventListener("change",event=>selectAdminProvider(event.currentTarget.value));
+$("adminProviderClearKey").addEventListener("change",event=>{
+  if(event.currentTarget.checked)$("adminProviderKey").value="";
+});
+$("adminProviderKey").addEventListener("input",event=>{
+  if(event.currentTarget.value)$("adminProviderClearKey").checked=false;
+});
+$("adminProviderForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,button=$("adminProviderSave"),error=$("adminError"),status=$("adminProviderStatus");
+  error.hidden=true;status.textContent="";
+  if(!form.reportValidity())return;
+  const provider=$("adminProvider").value;
+  button.disabled=true;button.textContent="Saving…";
+  try{
+    await api(`/api/v1/admin/providers/${encodeURIComponent(provider)}`,{
+      method:"PUT",
+      body:JSON.stringify({
+        baseUrl:$("adminProviderBaseUrl").value.trim(),
+        model:$("adminProviderModel").value.trim(),
+        apiVersion:$("adminProviderApiVersion").value.trim(),
+        apiKey:$("adminProviderKey").value,
+        enabled:$("adminProviderEnabled").checked,
+        active:$("adminProviderActive").checked,
+        clearApiKey:$("adminProviderClearKey").checked
+      })
+    });
+    status.textContent="Provider settings saved. The key is encrypted and will not be shown again.";
+    await loadAdminPanel();
+  }catch(requestError){error.textContent=requestError.message||"Provider settings could not be saved.";error.hidden=false}
+  finally{button.disabled=false;button.textContent="Save provider"}
+});
+$("adminProviderTest").addEventListener("click",async()=>{
+  const error=$("adminError"),status=$("adminProviderStatus"),button=$("adminProviderTest");
+  error.hidden=true;status.textContent="Testing provider…";button.disabled=true;
+  try{
+    const result=await api(`/api/v1/admin/providers/${encodeURIComponent($("adminProvider").value)}/test`,{method:"POST"});
+    status.textContent=result.message||"Provider test succeeded.";
+  }catch(requestError){status.textContent="";error.textContent=requestError.message||"Provider test failed.";error.hidden=false}
+  finally{button.disabled=false}
+});
 $("projectForm").addEventListener("submit",async(event)=>{
   event.preventDefault();
   const form=event.currentTarget,button=$("projectSubmit"),error=$("projectError");
@@ -617,6 +906,8 @@ $("taskProject").addEventListener("change",event=>{
   state.selectedProjectId=event.currentTarget.value||null;
   loadProjectTasks();
   loadCodebaseInspection();
+  state.gitReviewToken=null;state.gitReviewNumber=null;$("gitMergePullRequest").disabled=true;
+  loadGitStatus();
 });
 $("taskItems").addEventListener("click",async event=>{
   const button=event.target.closest("[data-review]");
@@ -886,6 +1177,123 @@ $("codebaseForm").addEventListener("submit",async event=>{
     error.hidden=false;
   }finally{
     button.disabled=false;button.querySelector("span").textContent="Import and inspect";
+  }
+});
+$("gitRefresh").addEventListener("click",loadGitStatus);
+$("gitInitialize").addEventListener("click",async()=>{
+  const result=await performGitOperation("/initialize");
+  if(result)await loadGitStatus();
+});
+$("gitShowDiff").addEventListener("click",()=>showGitDiff(false));
+$("gitShowStagedDiff").addEventListener("click",()=>showGitDiff(true));
+$("gitLoadHistory").addEventListener("click",loadGitHistory);
+$("gitLoadPullRequests").addEventListener("click",loadGitPullRequests);
+$("gitSuggestMessage").addEventListener("click",async()=>{
+  $("gitError").hidden=true;
+  try{
+    const result=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/version-control/commit-message`);
+    $("gitCommitMessage").value=result.message;
+  }catch(error){
+    $("gitError").textContent=error.message||"Commit message could not be suggested.";
+    $("gitError").hidden=false;
+  }
+});
+$("gitBranchForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const name=$("gitBranchName").value.trim();
+  if(!name)return;
+  const result=await performGitOperation("/branches",{name});
+  if(result){event.currentTarget.reset();await loadGitStatus()}
+});
+$("gitCommitForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const paths=$("gitCommitPaths").value.split(/\r?\n/).map(path=>path.trim()).filter(Boolean);
+  if(paths.length===0){
+    $("gitError").textContent="Enter at least one project-relative file path to commit.";
+    $("gitError").hidden=false;
+    return;
+  }
+  const result=await performGitOperation("/commits",{paths,message:$("gitCommitMessage").value});
+  if(result){await loadGitStatus();await loadGitHistory()}
+});
+$("gitRestoreForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const paths=$("gitRestorePaths").value.split(/\r?\n/).map(path=>path.trim()).filter(Boolean);
+  const confirmDiscard=$("gitRestoreConfirm").checked;
+  if(!confirmDiscard){
+    $("gitError").textContent="Confirm that you want to discard the selected changes.";
+    $("gitError").hidden=false;
+    return;
+  }
+  if(!window.confirm("Restore these tracked files and discard their staged and unstaged changes?"))return;
+  const sourceRevision=$("gitRestoreRevision").value.trim()||"HEAD";
+  const result=await performGitOperation("/restore",{paths,sourceRevision,confirmDiscard});
+  if(result){$("gitRestoreConfirm").checked=false;await loadGitStatus()}
+});
+$("gitConflictForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const path=$("gitConflictPath").value.trim();
+  const content=$("gitConflictContent").value;
+  const result=await performGitOperation("/conflicts/resolve",{path,content});
+  if(result){$("gitConflictContent").value="";await loadGitStatus()}
+});
+$("gitPush").addEventListener("click",async()=>{
+  if(!window.confirm("Push the current branch and its commits to origin?"))return;
+  const result=await performGitOperation("/push");
+  if(result)await loadGitStatus();
+});
+$("gitPull").addEventListener("click",async()=>{
+  if(!window.confirm("Pull from origin? This may create a merge and require conflict resolution."))return;
+  const result=await performGitOperation("/pull");
+  if(result){
+    await loadGitStatus();
+    if(result.conflicts&&result.conflicts.length){
+      $("gitConflictPath").value=result.conflicts[0];
+      $("gitOperationStatus").textContent=`Resolve these conflicts to continue: ${result.conflicts.join(", ")}`;
+    }
+  }
+});
+$("gitPullRequestForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(!window.confirm("Create a GitHub pull request from the current branch?"))return;
+  const request={
+    title:$("gitPullRequestTitle").value.trim(),
+    baseBranch:$("gitPullRequestBase").value.trim(),
+    body:$("gitPullRequestBody").value
+  };
+  const result=await performGitOperation("/pull-requests",request);
+  if(result){event.currentTarget.reset();$("gitPullRequestBase").value="main";await loadGitPullRequests()}
+});
+$("gitReviewPullRequest").addEventListener("click",async()=>{
+  const number=Number($("gitPullRequestNumber").value);
+  state.gitReviewToken=null;state.gitReviewNumber=null;$("gitMergePullRequest").disabled=true;
+  $("gitError").hidden=true;
+  if(!Number.isInteger(number)||number<1){
+    $("gitError").textContent="Enter a valid pull-request number.";
+    $("gitError").hidden=false;
+    return;
+  }
+  try{
+    const review=await api(`/api/v1/projects/${encodeURIComponent(state.selectedProjectId)}/version-control/pull-requests/${number}/review`);
+    state.gitReviewToken=review.reviewToken;state.gitReviewNumber=number;
+    $("gitMergePullRequest").disabled=false;
+    $("gitOutput").textContent=`Reviewing #${review.number} ${review.title}\n${review.headBranch} → ${review.baseBranch}\n\n${review.diff}`;
+    $("gitOutput").hidden=false;
+  }catch(error){
+    $("gitError").textContent=error.message||"Pull-request diff could not be loaded.";
+    $("gitError").hidden=false;
+  }
+});
+$("gitMergePullRequest").addEventListener("click",async()=>{
+  if(!state.gitReviewToken||!state.gitReviewNumber)return;
+  if(!window.confirm("Merge this pull request after reviewing the displayed diff?"))return;
+  const result=await performGitOperation(
+    `/pull-requests/${state.gitReviewNumber}/merge`,
+    {reviewToken:state.gitReviewToken,method:$("gitMergeMethod").value}
+  );
+  if(result){
+    state.gitReviewToken=null;state.gitReviewNumber=null;$("gitMergePullRequest").disabled=true;
+    await loadGitStatus();await loadGitPullRequests();
   }
 });
 $("signOutButton").addEventListener("click",async()=>{
